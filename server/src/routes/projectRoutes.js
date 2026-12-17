@@ -1,12 +1,18 @@
 import express from 'express';
-// Added updateProject and deleteProject to the import
-import { createProject, getProjects, getProjectById, updateProject, deleteProject } from '../controllers/projectController.js';
+import {
+  addProjectMember,
+  createProject,
+  deleteProject,
+  getProjectById,
+  getProjects,
+  updateProject,
+} from '../controllers/projectController.js';
 import { protect } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // Apply the protect middleware to ALL project routes
-router.use(protect); 
+router.use(protect);
 
 router.route('/')
   .post(createProject)
@@ -14,7 +20,9 @@ router.route('/')
 
 router.route('/:id')
   .get(getProjectById)
-  .put(updateProject)    // <-- Added this for frontend updates
-  .delete(deleteProject); // <-- Added this for frontend deletions
+  .put(updateProject)
+  .delete(deleteProject);
+
+router.post('/:id/members', addProjectMember);
 
 export default router;

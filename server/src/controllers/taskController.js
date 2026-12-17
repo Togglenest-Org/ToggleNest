@@ -1,6 +1,9 @@
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
 
+const isProjectMember = (project, userId) =>
+  project.members.some((member) => member.toString() === userId.toString());
+
 // @desc    Create a new task
 // @route   POST /api/tasks
 export const createTask = async (req, res) => {
@@ -14,8 +17,20 @@ export const createTask = async (req, res) => {
     }
 
     // Security: Check if user is a member of this project
-    if (!project.members.includes(req.user)) {
+    if (!isProjectMember(project, req.user)) {
       return res.status(403).json({ message: 'Not authorized to add tasks to this project' });
+    }
+
+    const assignedTo = req.body.assignedTo === undefined
+      ? [req.user.toString()]
+      : req.body.assignedTo;
+    if (!Array.isArray(assignedTo)) {
+      return res.status(400).json({ message: 'Assignees must be a list of project members' });
+    }
+    if (assignedTo.some((memberId) => !project.members.some(
+      (member) => member.toString() === String(memberId),
+    ))) {
+      return res.status(400).json({ message: 'Tasks can only be assigned to project members' });
     }
 
     const task = await Task.create({
@@ -24,22 +39,23 @@ export const createTask = async (req, res) => {
       column: column || 'To Do',
       priority: priority || 'medium',
       project: projectId,
-      assignedTo: [req.user], // Wrapped in an array to match your schema!
+      assignedTo,
     });
 
+    await task.populate('assignedTo', 'name email');
     res.status(201).json(task);
   } catch (error) {
     res.status(500).json({ message: 'Error creating task', error: error.message });
   }
 };
 
-// @desc    Get ALL tasks for the logged-in user (for the global backlog)
+// @desc    Get all tasks in projects the logged-in user belongs to
 // @route   GET /api/tasks
 export const getAllTasks = async (req, res) => {
   try {
-    // Find all tasks where this user is assigned
-    const tasks = await Task.find({ assignedTo: req.user })
-      .populate('project', 'title') // TasksPage needs this to display the project title!
+    const projects = await Project.find({ members: req.user }).select('_id');
+    const tasks = await Task.find({ project: { $in: projects.map((project) => project._id) } })
+      .populate('project', 'title')
       .populate('assignedTo', 'name email')
       .sort({ createdAt: -1 });
 
@@ -53,7 +69,14 @@ export const getAllTasks = async (req, res) => {
 // @route   GET /api/tasks/:id
 export const getTasks = async (req, res) => {
   try {
-    // Fixed: req.params.id (lowercase 'i')
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+    if (!isProjectMember(project, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to view this project' });
+    }
+
     const tasks = await Task.find({ project: req.params.id })
       .populate('assignedTo', 'name email')
       .sort({ createdAt: -1 });
@@ -74,12 +97,32 @@ export const updateTask = async (req, res) => {
       return res.status(404).json({ message: 'Task not found' });
     }
 
-    // Update the fields that were passed in
+    const project = await Project.findById(task.project);
+    if (!project || !isProjectMember(project, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to update this task' });
+    }
+
+    if (req.body.assignedTo !== undefined) {
+      if (!Array.isArray(req.body.assignedTo)) {
+        return res.status(400).json({ message: 'Assignees must be a list of project members' });
+      }
+      if (req.body.assignedTo.some((memberId) => !project.members.some(
+        (member) => member.toString() === String(memberId),
+      ))) {
+        return res.status(400).json({ message: 'Tasks can only be assigned to project members' });
+      }
+    }
+
+    const updates = {};
+    for (const field of ['title', 'description', 'column', 'priority', 'dueDate', 'tags', 'checklists', 'assignedTo']) {
+      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    }
+
     const updatedTask = await Task.findByIdAndUpdate(
       req.params.id,
-      req.body,
-     { returnDocument: 'after' } // Returns the newly updated task
-    );
+      updates,
+      { returnDocument: 'after', runValidators: true },
+    ).populate('assignedTo', 'name email');
 
     res.status(200).json(updatedTask);
   } catch (error) {
@@ -95,6 +138,11 @@ export const deleteTask = async (req, res) => {
 
     if (!task) {
       return res.status(404).json({ message: 'Task not found' });
+    }
+
+    const project = await Project.findById(task.project);
+    if (!project || !isProjectMember(project, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to delete this task' });
     }
 
     await Task.findByIdAndDelete(req.params.id);
