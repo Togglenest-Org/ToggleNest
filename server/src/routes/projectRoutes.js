@@ -4,6 +4,7 @@ import {
   createProject,
   deleteProject,
   getProjectById,
+  getProjectHealth,
   getProjects,
   updateMemberRole,
   updateProject,
@@ -16,7 +17,6 @@ const router = express.Router();
 router.use(protect);
 
 router.route('/')
-  // Remove requireRole('admin', 'manager') if standard members should also create projects
   .post(requireRole('admin', 'manager'), createProject)
   .get(getProjects);
 
@@ -24,6 +24,12 @@ router.route('/:id')
   .get(requireProjectRole('owner', 'lead', 'member'), getProjectById)
   .put(requireProjectRole('owner', 'lead'), updateProject)
   .delete(requireProjectRole('owner'), deleteProject);
+
+router.get(
+  '/:id/health',
+  requireProjectRole('owner', 'lead', 'member'),
+  getProjectHealth
+);
 
 router.post(
   '/:id/members',

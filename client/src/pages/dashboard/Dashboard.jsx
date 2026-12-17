@@ -6,6 +6,7 @@ import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
+import ProjectHealthPanel from '../../components/dashboard/ProjectHealthPanel';
 import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 import taskService from '../../services/taskService';
@@ -63,7 +64,13 @@ export default function Dashboard() {
     return () => { active = false; };
   }, [token]);
 
-  const openTasks = tasks.filter((task) => task.column !== 'Done');
+  const handleProjectUpdated = (updatedProject) => {
+    setProjects((current) =>
+      current.map((project) => (project._id === updatedProject._id ? updatedProject : project)),
+    );
+  };
+
+  const openTasks = tasks.filter((task) => !task.isCompleted && task.column !== 'Done');
   const completedTasks = tasks.length - openTasks.length;
   const dueSoon = useMemo(
     () => openTasks
@@ -91,7 +98,7 @@ export default function Dashboard() {
         <PageHeader
           eyebrow="Dashboard"
           title={`Good to see you, ${user?.name?.split(' ')[0] || 'there'}`}
-          description="A live overview of your projects and tasks."
+          description="A live overview of your projects, tasks, and delivery health."
           actions={<Badge variant="info">Workspace overview</Badge>}
         />
 
@@ -116,6 +123,8 @@ export default function Dashboard() {
                 );
               })}
             </div>
+
+            <ProjectHealthPanel projects={projects} onProjectUpdated={handleProjectUpdated} />
 
             <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
               <Card title="Your project boards">

@@ -15,10 +15,20 @@ const request = async (promise) => {
   }
 };
 
-const authConfig = (token) => ({ headers: { Authorization: `Bearer ${token}` } });
+const authConfig = (token, params) => ({
+  headers: { Authorization: `Bearer ${token}` },
+  ...(params ? { params } : {}),
+});
 
 const projectService = {
   list: (token) => request(api.get('/projects', authConfig(token))),
+  getHealth: (id, token, sprint) =>
+    request(
+      api.get(
+        `/projects/${id}/health`,
+        authConfig(token, sprint ? { sprint } : undefined),
+      ),
+    ),
   create: (payload, token) => request(api.post('/projects', payload, authConfig(token))),
   addMember: (id, email, token, role) =>
     request(

@@ -13,7 +13,7 @@ const isAssignedToTask = (task, userId) =>
 // @route   POST /api/tasks
 export const createTask = async (req, res) => {
   try {
-    const { title, description, column, priority, projectId } = req.body;
+    const { title, description, column, priority, projectId, dueDate, sprint } = req.body;
 
     const project = await Project.findById(projectId);
     if (!project) {
@@ -51,13 +51,21 @@ export const createTask = async (req, res) => {
       });
     }
 
+    const resolvedColumn = column || 'To Do';
+    const isCompleted = resolvedColumn === 'Done' || Boolean(req.body.isCompleted);
+
     const task = await Task.create({
       title,
       description,
-      column: column || 'To Do',
+      column: isCompleted ? 'Done' : resolvedColumn,
       priority: priority || 'medium',
+      dueDate: dueDate || undefined,
+      sprint: typeof sprint === 'string' ? sprint.trim() : '',
       project: projectId,
       assignedTo,
+      isCompleted,
+      completedAt: isCompleted ? new Date() : null,
+      completedBy: isCompleted ? req.user : null,
     });
 
     await task.populate('assignedTo', 'name email role');
@@ -165,6 +173,7 @@ export const updateTask = async (req, res) => {
       'title',
       'description',
       'column',
+      'sprint',
       'priority',
       'dueDate',
       'tags',
@@ -172,6 +181,31 @@ export const updateTask = async (req, res) => {
       'assignedTo',
     ]) {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
+    }
+
+    // Keep completion metadata synchronized with column changes or explicit toggles
+    const wasCompleted = Boolean(task.isCompleted || task.column === 'Done');
+    let nextCompleted = wasCompleted;
+
+    if (req.body.isCompleted !== undefined) {
+      nextCompleted = Boolean(req.body.isCompleted);
+      if (nextCompleted && updates.column === undefined) {
+        updates.column = 'Done';
+      } else if (!nextCompleted && (updates.column === undefined || updates.column === 'Done')) {
+        updates.column = 'In Progress';
+      }
+    } else if (updates.column !== undefined) {
+      nextCompleted = updates.column === 'Done';
+    }
+
+    if (nextCompleted && !wasCompleted) {
+      updates.isCompleted = true;
+      updates.completedAt = new Date();
+      updates.completedBy = req.user;
+    } else if (!nextCompleted && wasCompleted) {
+      updates.isCompleted = false;
+      updates.completedAt = null;
+      updates.completedBy = null;
     }
 
     const updatedTask = await Task.findByIdAndUpdate(req.params.id, updates, {

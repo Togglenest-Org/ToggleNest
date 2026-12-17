@@ -1,5 +1,29 @@
 import mongoose from 'mongoose';
 
+const sprintSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    startDate: {
+      type: Date,
+      required: true,
+    },
+    endDate: {
+      type: Date,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['planned', 'active', 'completed'],
+      default: 'active',
+    },
+  },
+  { _id: true }
+);
+
 const projectSchema = new mongoose.Schema(
   {
     title: {
@@ -36,6 +60,18 @@ const projectSchema = new mongoose.Schema(
     columns: {
       type: [String],
       default: ['To Do', 'In Progress', 'In Review', 'Done'],
+    },
+    startDate: {
+      type: Date,
+      default: Date.now,
+    },
+    targetEndDate: {
+      type: Date,
+      default: null,
+    },
+    sprints: {
+      type: [sprintSchema],
+      default: [],
     },
   },
   { timestamps: true }
