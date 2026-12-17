@@ -5,24 +5,36 @@ import {
   deleteProject,
   getProjectById,
   getProjects,
+  updateMemberRole,
   updateProject,
 } from '../controllers/projectController.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireProjectRole, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
-// Apply the protect middleware to ALL project routes
+// Apply authentication to ALL project routes
 router.use(protect);
 
 router.route('/')
-  .post(createProject)
+  // Remove requireRole('admin', 'manager') if standard members should also create projects
+  .post(requireRole('admin', 'manager'), createProject)
   .get(getProjects);
 
 router.route('/:id')
-  .get(getProjectById)
-  .put(updateProject)
-  .delete(deleteProject);
+  .get(requireProjectRole('owner', 'lead', 'member'), getProjectById)
+  .put(requireProjectRole('owner', 'lead'), updateProject)
+  .delete(requireProjectRole('owner'), deleteProject);
 
-router.post('/:id/members', addProjectMember);
+router.post(
+  '/:id/members',
+  requireProjectRole('owner', 'lead'),
+  addProjectMember
+);
+
+router.patch(
+  '/:id/members/:userId/role',
+  requireProjectRole('owner'),
+  updateMemberRole
+);
 
 export default router;

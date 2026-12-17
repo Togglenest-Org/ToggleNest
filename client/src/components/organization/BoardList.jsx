@@ -7,15 +7,18 @@ import projectService from '../../services/projectService';
 import Button from '../ui/Button';
 
 export default function BoardList() {
-  const { token } = useAuth();
+  const { token, hasRole } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState('');
-  const [creating, setCreating] = useState(() => searchParams.get('create') === '1');
+  const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+
+  const canCreateBoard = hasRole('admin', 'manager');
+  const showCreateForm = canCreateBoard && (creating || searchParams.get('create') === '1');
 
   useEffect(() => {
     let active = true;
@@ -29,18 +32,27 @@ export default function BoardList() {
     return () => { active = false; };
   }, [token]);
 
+  const closeCreateForm = () => {
+    setCreating(false);
+    if (searchParams.get('create')) {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
   const handleCreate = async (event) => {
     event.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !canCreateBoard) return;
     setSaving(true);
     setError('');
     try {
-      const project = await projectService.create({ title: name.trim(), description: description.trim() }, token);
+      const project = await projectService.create(
+        { title: name.trim(), description: description.trim() },
+        token,
+      );
       setProjects((current) => [project, ...current]);
       setName('');
       setDescription('');
-      setCreating(false);
-      setSearchParams({}, { replace: true });
+      closeCreateForm();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -54,14 +66,26 @@ export default function BoardList() {
         <h2 className="flex items-center text-lg font-semibold text-neutral-900">
           <FolderKanban className="mr-2 h-5 w-5 text-neutral-500" /> Your project boards
         </h2>
-        <Button size="sm" onClick={() => { setError(''); setCreating((current) => !current); }}>
-          <Plus className="mr-1.5 h-4 w-4" /> Create board
-        </Button>
+        {canCreateBoard ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              setError('');
+              if (showCreateForm) {
+                closeCreateForm();
+              } else {
+                setCreating(true);
+              }
+            }}
+          >
+            <Plus className="mr-1.5 h-4 w-4" /> Create board
+          </Button>
+        ) : null}
       </div>
 
       {error ? <p role="alert" className="rounded-md bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p> : null}
 
-      {creating ? (
+      {showCreateForm ? (
         <form onSubmit={handleCreate} className="grid gap-3 rounded-lg border border-neutral-200 bg-white p-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
           <label className="block text-sm font-medium text-neutral-700">
             Board name
@@ -84,7 +108,7 @@ export default function BoardList() {
             />
           </label>
           <Button type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create'}</Button>
-          <Button type="button" variant="outline" onClick={() => { setCreating(false); setSearchParams({}, { replace: true }); }} disabled={saving}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={closeCreateForm} disabled={saving}>Cancel</Button>
         </form>
       ) : null}
 
@@ -100,7 +124,14 @@ export default function BoardList() {
               className="group relative flex aspect-video flex-col justify-between overflow-hidden rounded-md bg-neutral-700 bg-cover bg-center p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg"
             >
               <span aria-hidden className="absolute inset-0 bg-black/40 transition group-hover:bg-black/55" />
-              <p className="relative truncate font-semibold text-white drop-shadow">{project.title}</p>
+              <div className="relative flex items-start justify-between gap-2">
+                <p className="truncate font-semibold text-white drop-shadow">{project.title}</p>
+                {project.currentUserRole ? (
+                  <span className="shrink-0 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-medium capitalize text-white/95 backdrop-blur-xs">
+                    {project.currentUserRole}
+                  </span>
+                ) : null}
+              </div>
               <p className="relative line-clamp-2 text-xs text-white/80">{project.description || 'Open board'}</p>
             </Link>
           ))}
@@ -109,7 +140,11 @@ export default function BoardList() {
         <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 py-14 text-center">
           <FolderKanban className="mx-auto h-8 w-8 text-neutral-300" />
           <p className="mt-3 text-sm font-medium text-neutral-700">No boards yet</p>
-          <p className="mt-1 text-xs text-neutral-500">Create a board to start organizing your projects.</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            {canCreateBoard
+              ? 'Create a board to start organizing your projects.'
+              : 'You will see boards here once a project manager or admin adds you to a project.'}
+          </p>
         </div>
       )}
     </div>

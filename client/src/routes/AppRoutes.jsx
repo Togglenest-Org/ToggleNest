@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import Login from '../pages/auth/Login';
 import Register from '../pages/auth/Register';
 import ForgotPassword from '../pages/auth/ForgotPassword';
+import ResetPassword from '../pages/auth/ResetPassword';
 import LandingPage from '../pages/marketing/LandingPage';
 import Dashboard from '../pages/dashboard/Dashboard';
 import ProjectsPage from '../pages/projects/ProjectsPage';
@@ -21,6 +22,7 @@ export default function AppRoutes() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password/:token" element={<ResetPassword />} />
 
       <Route path="/organization" element={<ProtectedRoute><BoardsPage /></ProtectedRoute>} />
       <Route path="/organization/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />

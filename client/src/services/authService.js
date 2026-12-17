@@ -47,6 +47,36 @@ const authService = {
         .catch(handleError),
     );
   },
+  forgotPassword: async (email) => {
+    return handleResponse(
+      api.post('/auth/forgot-password', { email }).catch(handleError),
+    );
+  },
+  resetPassword: async (token, password) => {
+    return handleResponse(
+      api.post(`/auth/reset-password/${token}`, { password }).catch(handleError),
+    );
+  },
+  getUsers: async (token) => {
+    return handleResponse(
+      api
+        .get('/auth/users', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        .catch(handleError),
+    );
+  },
+  updateUserRole: async (token, userId, role) => {
+    return handleResponse(
+      api
+        .patch(
+          `/auth/users/${userId}/role`,
+          { role },
+          { headers: { Authorization: `Bearer ${token}` } },
+        )
+        .catch(handleError),
+    );
+  },
 };
 
 export default authService;

@@ -14,6 +14,7 @@ export default function Login() {
   const { login, isAuthenticated } = useAuth();
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (isAuthenticated) {
     return <Navigate to="/organization" replace />;
@@ -26,18 +27,22 @@ export default function Login() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!form.email || !form.password) {
+    if (!form.email.trim() || !form.password) {
       setError('Please fill in both email and password.');
       return;
     }
+
     setError('');
+    setSubmitting(true);
     try {
       const response = await authService.login(form);
-      const { _id, name, email, token } = response;
-      login({ _id, name, email }, token);
+      const { _id, name, email, role, avatar, token } = response;
+      login({ _id, name, email, role: role || 'member', avatar: avatar || '' }, token);
       navigate('/organization');
     } catch (err) {
       setError(err.message || 'Sign in failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -67,30 +72,39 @@ export default function Login() {
               onChange={handleChange}
               required
             />
-            <Input
-              label="Password"
-              name="password"
-              type="password"
-              placeholder="••••••••"
-              value={form.password}
-              onChange={handleChange}
-              required
-            />
+            <div>
+              <Input
+                label="Password"
+                name="password"
+                type="password"
+                placeholder="••••••••"
+                value={form.password}
+                onChange={handleChange}
+                required
+              />
+              <div className="mt-1.5 flex justify-end">
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-neutral-600 transition hover:text-neutral-900 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+            </div>
 
             {error ? (
               <p className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-600">{error}</p>
             ) : null}
 
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <Button variant="outline" type="submit" disabled={submitting}>
+                {submitting ? 'Signing in...' : 'Sign in'}
+              </Button>
+              <Link to="/register" className={cn(buttonClassName(), 'gap-1')}>
+                <Mail className="h-3.5 w-3.5" /> Sign up
+              </Link>
+            </div>
           </form>
-
-          <div className="mt-6 grid grid-cols-2 gap-3">
-            <Button variant="outline" type="button" onClick={handleSubmit}>
-              Sign in
-            </Button>
-            <Link to="/register" className={cn(buttonClassName(), 'gap-1')}>
-              <Mail className="h-3.5 w-3.5" /> Sign up
-            </Link>
-          </div>
         </div>
       </div>
     </div>

@@ -9,8 +9,15 @@ import projectService from '../../services/projectService';
 
 const emptyForm = { title: '', description: '' };
 
+const ROLE_BADGE_STYLES = {
+  admin: 'bg-amber-50 text-amber-800 border border-amber-200',
+  owner: 'bg-neutral-900 text-white',
+  lead: 'bg-indigo-50 text-indigo-700 border border-indigo-200',
+  member: 'bg-neutral-100 text-neutral-600',
+};
+
 export default function ProjectsPage() {
-  const { token, user } = useAuth();
+  const { token, user, role: globalRole, hasRole } = useAuth();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(Boolean(token));
   const [saving, setSaving] = useState(false);
@@ -19,6 +26,8 @@ export default function ProjectsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
   const [form, setForm] = useState(emptyForm);
+
+  const canCreateProject = hasRole('admin', 'manager');
 
   useEffect(() => {
     let active = true;
@@ -64,7 +73,7 @@ export default function ProjectsPage() {
     try {
       if (editingProject) {
         const updated = await projectService.update(editingProject._id, payload, token);
-        setProjects((current) => current.map((project) => project._id === updated._id ? updated : project));
+        setProjects((current) => current.map((project) => (project._id === updated._id ? updated : project)));
         setNotice('Project updated.');
       } else {
         const created = await projectService.create(payload, token);
@@ -99,7 +108,13 @@ export default function ProjectsPage() {
           eyebrow="Projects"
           title="All projects"
           description="Track the status of every initiative across your workspace."
-          actions={<Button onClick={openCreateDialog}><Plus className="mr-1.5 h-4 w-4" /> Create project</Button>}
+          actions={
+            canCreateProject ? (
+              <Button onClick={openCreateDialog}>
+                <Plus className="mr-1.5 h-4 w-4" /> Create project
+              </Button>
+            ) : null
+          }
         />
 
         {pageError && !dialogOpen ? <p role="alert" className="rounded-md bg-rose-50 px-4 py-3 text-sm text-rose-700">{pageError}</p> : null}
@@ -111,47 +126,79 @@ export default function ProjectsPage() {
           <Card className="py-12 text-center">
             <FolderKanban className="mx-auto h-8 w-8 text-neutral-400" />
             <h2 className="mt-3 font-semibold text-neutral-900">No projects yet</h2>
-            <p className="mt-1 text-sm text-neutral-500">Create a project to start organizing your work.</p>
-            <Button className="mt-5" onClick={openCreateDialog}><Plus className="mr-1.5 h-4 w-4" /> Create project</Button>
+            <p className="mt-1 text-sm text-neutral-500">
+              {canCreateProject
+                ? 'Create a project to start organizing your work.'
+                : 'You have not been added to any projects yet. Ask a manager or admin to invite you.'}
+            </p>
+            {canCreateProject ? (
+              <Button className="mt-5" onClick={openCreateDialog}>
+                <Plus className="mr-1.5 h-4 w-4" /> Create project
+              </Button>
+            ) : null}
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {projects.map((project) => {
               const ownerId = project.owner?._id || project.owner;
-              const canManage = String(ownerId) === String(user?._id);
+              const effectiveRole =
+                project.currentUserRole ||
+                (globalRole === 'admin'
+                  ? 'admin'
+                  : String(ownerId) === String(user?._id)
+                    ? 'owner'
+                    : 'member');
+              const canEdit = ['admin', 'owner', 'lead'].includes(effectiveRole);
+              const canDelete = ['admin', 'owner'].includes(effectiveRole);
+
               return (
-              <Card key={project._id} className="group flex flex-col transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-600 transition group-hover:bg-neutral-900 group-hover:text-white">
-                    <FolderKanban className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="font-semibold text-neutral-900">{project.title}</h2>
-                    <p className="mt-1 line-clamp-3 min-h-12 text-sm text-neutral-500">
-                      {project.description || 'No description provided.'}
-                    </p>
+                <Card key={project._id} className="group flex flex-col transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-600 transition group-hover:bg-neutral-900 group-hover:text-white">
+                      <FolderKanban className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="truncate font-semibold text-neutral-900">{project.title}</h2>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                            ROLE_BADGE_STYLES[effectiveRole] || ROLE_BADGE_STYLES.member
+                          }`}
+                        >
+                          {effectiveRole}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-3 min-h-12 text-sm text-neutral-500">
+                        {project.description || 'No description provided.'}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <p className="mt-5 text-xs text-neutral-400">
-                  Owner: {project.owner?.name || user?.name || 'You'}
-                </p>
-                {canManage ? <div className="mt-5 flex gap-2 border-t border-neutral-100 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => openEditDialog(project)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-sm text-neutral-700 transition hover:bg-neutral-200"
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(project)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-rose-50 px-3 py-1.5 text-sm text-rose-600 transition hover:bg-rose-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Delete
-                  </button>
-                </div> : null}
-              </Card>
+                  <p className="mt-5 text-xs text-neutral-400">
+                    Owner: {project.owner?.name || user?.name || 'You'}
+                  </p>
+                  {canEdit || canDelete ? (
+                    <div className="mt-5 flex gap-2 border-t border-neutral-100 pt-4">
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditDialog(project)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-sm text-neutral-700 transition hover:bg-neutral-200"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </button>
+                      ) : null}
+                      {canDelete ? (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(project)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-rose-50 px-3 py-1.5 text-sm text-rose-600 transition hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </Card>
               );
             })}
           </div>
@@ -159,9 +206,12 @@ export default function ProjectsPage() {
       </div>
 
       {dialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !saving) setDialogOpen(false);
-        }}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !saving) setDialogOpen(false);
+          }}
+        >
           <div role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
             <h2 id="project-dialog-title" className="text-lg font-semibold text-neutral-900">
               {editingProject ? 'Edit project' : 'Create project'}

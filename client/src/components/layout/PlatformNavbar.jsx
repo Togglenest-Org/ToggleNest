@@ -32,10 +32,26 @@ const navLinks = [
   { label: 'Settings', icon: Settings, to: '/organization/settings' },
 ];
 
+const ROLE_STYLES = {
+  admin: 'border-amber-200 bg-amber-50 text-amber-800',
+  manager: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  member: 'border-neutral-200 bg-neutral-100 text-neutral-700',
+};
+
+const ROLE_LABELS = {
+  admin: 'Admin',
+  manager: 'Manager',
+  member: 'Member',
+};
+
 export default function PlatformNavbar() {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, role, hasRole, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const canCreate = hasRole('admin', 'manager');
+  const roleLabel = ROLE_LABELS[role] || 'Member';
+  const roleStyle = ROLE_STYLES[role] || ROLE_STYLES.member;
 
   const handleLogout = () => {
     setMenuOpen(false);
@@ -64,14 +80,16 @@ export default function PlatformNavbar() {
           <Logo />
         </div>
 
-        <Button
-          size="sm"
-          onClick={handleCreate}
-          className="h-auto rounded-sm px-2 py-1.5 md:flex md:gap-x-1"
-        >
-          <Plus className="h-4 w-4" />
-          <span className="hidden md:block">Create</span>
-        </Button>
+        {canCreate ? (
+          <Button
+            size="sm"
+            onClick={handleCreate}
+            className="h-auto rounded-sm px-2 py-1.5 md:flex md:gap-x-1"
+          >
+            <Plus className="h-4 w-4" />
+            <span className="hidden md:block">Create</span>
+          </Button>
+        ) : null}
       </div>
 
       <div className="ml-auto flex items-center gap-x-2">
@@ -86,7 +104,19 @@ export default function PlatformNavbar() {
 
         <ThemeToggle />
 
-        <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-xs font-semibold text-white ring-2 ring-transparent transition hover:ring-neutral-200">
+        <span
+          className={cn(
+            'hidden rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex',
+            roleStyle,
+          )}
+        >
+          {roleLabel}
+        </span>
+
+        <div
+          title={`${user?.name || 'User'} (${roleLabel})`}
+          className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-xs font-semibold text-white ring-2 ring-transparent transition hover:ring-neutral-200"
+        >
           {user?.avatar ? (
             <img
               src={user.avatar}
@@ -111,12 +141,17 @@ export default function PlatformNavbar() {
       {/* Mobile menu */}
       {menuOpen ? (
         <div className="animate-fade-in absolute left-0 right-0 top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto border-b border-neutral-200 bg-white px-4 py-4 shadow-lg md:hidden">
-          <div className="mb-3 flex items-center gap-2 rounded-lg bg-neutral-50 px-3 py-2.5">
-            <img src={workspace.imageUrl} alt={workspace.name} className="h-7 w-7 rounded-sm object-cover" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-neutral-900">{workspace.name}</p>
-              <p className="text-xs text-neutral-500">{user?.email || 'Workspace'}</p>
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-neutral-50 px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <img src={workspace.imageUrl} alt={workspace.name} className="h-7 w-7 rounded-sm object-cover" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-neutral-900">{workspace.name}</p>
+                <p className="truncate text-xs text-neutral-500">{user?.email || 'Workspace'}</p>
+              </div>
             </div>
+            <span className={cn('shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium', roleStyle)}>
+              {roleLabel}
+            </span>
           </div>
 
           <div className="space-y-0.5">

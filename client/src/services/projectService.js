@@ -20,8 +20,22 @@ const authConfig = (token) => ({ headers: { Authorization: `Bearer ${token}` } }
 const projectService = {
   list: (token) => request(api.get('/projects', authConfig(token))),
   create: (payload, token) => request(api.post('/projects', payload, authConfig(token))),
-  addMember: (id, email, token) =>
-    request(api.post(`/projects/${id}/members`, { email }, authConfig(token))),
+  addMember: (id, email, token, role) =>
+    request(
+      api.post(
+        `/projects/${id}/members`,
+        role ? { email, role } : { email },
+        authConfig(token),
+      ),
+    ),
+  updateMemberRole: (id, userId, role, token) =>
+    request(
+      api.patch(
+        `/projects/${id}/members/${userId}/role`,
+        { role },
+        authConfig(token),
+      ),
+    ),
   update: (id, payload, token) => request(api.put(`/projects/${id}`, payload, authConfig(token))),
   remove: (id, token) => request(api.delete(`/projects/${id}`, authConfig(token))),
 };

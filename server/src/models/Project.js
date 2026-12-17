@@ -22,6 +22,16 @@ const projectSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    // Per-project role overrides keyed by userId string ('lead' | 'member')
+    memberRoles: {
+      type: Map,
+      of: {
+        type: String,
+        enum: ['lead', 'member'],
+        default: 'member',
+      },
+      default: {},
+    },
     // Default Kanban columns for this project
     columns: {
       type: [String],
@@ -30,5 +40,22 @@ const projectSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Resolves a user's effective role in this project: 'owner' | 'lead' | 'member' | null
+projectSchema.methods.getMemberRole = function (userId) {
+  if (!userId) return null;
+
+  const uid = userId.toString();
+  const ownerId = this.owner?._id ? this.owner._id.toString() : this.owner.toString();
+
+  if (ownerId === uid) return 'owner';
+
+  const isMember = this.members.some(
+    (m) => (m?._id ? m._id.toString() : m.toString()) === uid
+  );
+  if (!isMember) return null;
+
+  return this.memberRoles?.get(uid) || 'member';
+};
 
 export default mongoose.model('Project', projectSchema);

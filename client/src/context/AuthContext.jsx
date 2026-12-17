@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import authService from '../services/authService';
 
 const AuthContext = createContext(null);
 
@@ -22,29 +23,78 @@ export function AuthProvider({ children }) {
     typeof window === 'undefined' ? null : localStorage.getItem(TOKEN_KEY),
   );
 
-  const login = (userData, jwtToken) => {
-    setUser(userData);
+  const login = useCallback((userData, jwtToken) => {
+    const normalizedUser = {
+      ...userData,
+      role: userData?.role || 'member',
+    };
+    setUser(normalizedUser);
     setToken(jwtToken);
     localStorage.setItem(TOKEN_KEY, jwtToken);
-    localStorage.setItem(USER_KEY, JSON.stringify(userData));
-  };
+    localStorage.setItem(USER_KEY, JSON.stringify(normalizedUser));
+  }, []);
 
   const updateUser = useCallback((userData) => {
-    const updatedUser = { ...user, ...userData };
-    setUser(updatedUser);
-    localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
-  }, [user]);
+    setUser((prevUser) => {
+      const updatedUser = {
+        ...prevUser,
+        ...userData,
+        role: userData?.role || prevUser?.role || 'member',
+      };
+      localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+      return updatedUser;
+    });
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setUser(null);
     setToken(null);
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
-  };
+  }, []);
+
+  // Hydrate live role and profile from the backend when a token is present
+  useEffect(() => {
+    if (!token) return undefined;
+
+    let cancelled = false;
+    authService
+      .me(token)
+      .then((freshUser) => {
+        if (!cancelled && freshUser?._id) {
+          updateUser(freshUser);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err.status === 401) {
+          logout();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, updateUser, logout]);
+
+  const role = user?.role || 'member';
+
+  const hasRole = useCallback(
+    (...allowedRoles) => Boolean(token) && allowedRoles.includes(role),
+    [token, role],
+  );
 
   const value = useMemo(
-    () => ({ user, token, isAuthenticated: Boolean(token), login, updateUser, logout }),
-    [user, token, updateUser],
+    () => ({
+      user,
+      token,
+      role,
+      isAuthenticated: Boolean(token),
+      hasRole,
+      login,
+      updateUser,
+      logout,
+    }),
+    [user, token, role, hasRole, login, updateUser, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

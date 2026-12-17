@@ -1,8 +1,13 @@
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
 
-const isProjectMember = (project, userId) =>
-  project.members.some((member) => member.toString() === userId.toString());
+const getEffectiveRole = (project, userId, userRole) =>
+  userRole === 'admin' ? 'admin' : project.getMemberRole(userId);
+
+const isManagerialRole = (role) => ['admin', 'owner', 'lead'].includes(role);
+
+const isAssignedToTask = (task, userId) =>
+  task.assignedTo.some((assignee) => assignee.toString() === userId.toString());
 
 // @desc    Create a new task
 // @route   POST /api/tasks
@@ -10,27 +15,40 @@ export const createTask = async (req, res) => {
   try {
     const { title, description, column, priority, projectId } = req.body;
 
-    // Verify the project exists
     const project = await Project.findById(projectId);
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
 
-    // Security: Check if user is a member of this project
-    if (!isProjectMember(project, req.user)) {
+    const role = getEffectiveRole(project, req.user, req.userRole);
+    if (!role) {
       return res.status(403).json({ message: 'Not authorized to add tasks to this project' });
     }
 
     const assignedTo = req.body.assignedTo === undefined
       ? [req.user.toString()]
       : req.body.assignedTo;
+
     if (!Array.isArray(assignedTo)) {
       return res.status(400).json({ message: 'Assignees must be a list of project members' });
     }
-    if (assignedTo.some((memberId) => !project.members.some(
-      (member) => member.toString() === String(memberId),
-    ))) {
+
+    if (
+      assignedTo.some(
+        (memberId) => !project.members.some((member) => member.toString() === String(memberId))
+      )
+    ) {
       return res.status(400).json({ message: 'Tasks can only be assigned to project members' });
+    }
+
+    // Standard members can only assign new tasks to themselves
+    if (
+      !isManagerialRole(role) &&
+      assignedTo.some((memberId) => String(memberId) !== req.user.toString())
+    ) {
+      return res.status(403).json({
+        message: 'Only project owners, leads, or admins can assign tasks to other members',
+      });
     }
 
     const task = await Task.create({
@@ -42,26 +60,32 @@ export const createTask = async (req, res) => {
       assignedTo,
     });
 
-    await task.populate('assignedTo', 'name email');
-    res.status(201).json(task);
+    await task.populate('assignedTo', 'name email role');
+    return res.status(201).json(task);
   } catch (error) {
-    res.status(500).json({ message: 'Error creating task', error: error.message });
+    return res.status(500).json({ message: 'Error creating task', error: error.message });
   }
 };
 
-// @desc    Get all tasks in projects the logged-in user belongs to
+// @desc    Get all tasks in projects the user belongs to (Global admins see all)
 // @route   GET /api/tasks
 export const getAllTasks = async (req, res) => {
   try {
-    const projects = await Project.find({ members: req.user }).select('_id');
-    const tasks = await Task.find({ project: { $in: projects.map((project) => project._id) } })
+    let query = {};
+
+    if (req.userRole !== 'admin') {
+      const projects = await Project.find({ members: req.user }).select('_id');
+      query = { project: { $in: projects.map((project) => project._id) } };
+    }
+
+    const tasks = await Task.find(query)
       .populate('project', 'title')
-      .populate('assignedTo', 'name email')
+      .populate('assignedTo', 'name email role')
       .sort({ createdAt: -1 });
 
-    res.status(200).json(tasks);
+    return res.status(200).json(tasks);
   } catch (error) {
-    res.status(500).json({ message: 'Error fetching all tasks', error: error.message });
+    return res.status(500).json({ message: 'Error fetching all tasks', error: error.message });
   }
 };
 
@@ -73,81 +97,118 @@ export const getTasks = async (req, res) => {
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
-    if (!isProjectMember(project, req.user)) {
+
+    const role = getEffectiveRole(project, req.user, req.userRole);
+    if (!role) {
       return res.status(403).json({ message: 'Not authorized to view this project' });
     }
 
     const tasks = await Task.find({ project: req.params.id })
-      .populate('assignedTo', 'name email')
+      .populate('assignedTo', 'name email role')
       .sort({ createdAt: -1 });
 
-    res.status(200).json(tasks);
+    return res.status(200).json(tasks);
   } catch (error) {
-    res.status(500).json({ message: 'Error fetching tasks', error: error.message });
+    return res.status(500).json({ message: 'Error fetching tasks', error: error.message });
   }
 };
 
-// @desc    Update a task (e.g., Drag and Drop status change)
+// @desc    Update a task (Managers: any task; Members: assigned tasks only, no reassignment)
 // @route   PATCH /api/tasks/:id
 export const updateTask = async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
-
     if (!task) {
       return res.status(404).json({ message: 'Task not found' });
     }
 
     const project = await Project.findById(task.project);
-    if (!project || !isProjectMember(project, req.user)) {
+    if (!project) {
+      return res.status(404).json({ message: 'Parent project not found' });
+    }
+
+    const role = getEffectiveRole(project, req.user, req.userRole);
+    if (!role) {
       return res.status(403).json({ message: 'Not authorized to update this task' });
     }
 
+    const canManage = isManagerialRole(role);
+
+    if (!canManage && !isAssignedToTask(task, req.user)) {
+      return res.status(403).json({
+        message: 'Members can only update tasks assigned to them',
+      });
+    }
+
     if (req.body.assignedTo !== undefined) {
+      if (!canManage) {
+        return res.status(403).json({
+          message: 'Only project owners, leads, or admins can reassign tasks',
+        });
+      }
+
       if (!Array.isArray(req.body.assignedTo)) {
         return res.status(400).json({ message: 'Assignees must be a list of project members' });
       }
-      if (req.body.assignedTo.some((memberId) => !project.members.some(
-        (member) => member.toString() === String(memberId),
-      ))) {
+
+      if (
+        req.body.assignedTo.some(
+          (memberId) => !project.members.some((member) => member.toString() === String(memberId))
+        )
+      ) {
         return res.status(400).json({ message: 'Tasks can only be assigned to project members' });
       }
     }
 
     const updates = {};
-    for (const field of ['title', 'description', 'column', 'priority', 'dueDate', 'tags', 'checklists', 'assignedTo']) {
+    for (const field of [
+      'title',
+      'description',
+      'column',
+      'priority',
+      'dueDate',
+      'tags',
+      'checklists',
+      'assignedTo',
+    ]) {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     }
 
-    const updatedTask = await Task.findByIdAndUpdate(
-      req.params.id,
-      updates,
-      { returnDocument: 'after', runValidators: true },
-    ).populate('assignedTo', 'name email');
+    const updatedTask = await Task.findByIdAndUpdate(req.params.id, updates, {
+      returnDocument: 'after',
+      runValidators: true,
+    }).populate('assignedTo', 'name email role');
 
-    res.status(200).json(updatedTask);
+    return res.status(200).json(updatedTask);
   } catch (error) {
-    res.status(500).json({ message: 'Error updating task', error: error.message });
+    return res.status(500).json({ message: 'Error updating task', error: error.message });
   }
 };
 
-// @desc    Delete a task
+// @desc    Delete a task (Owner, Lead, or Global Admin only)
 // @route   DELETE /api/tasks/:id
 export const deleteTask = async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
-
     if (!task) {
       return res.status(404).json({ message: 'Task not found' });
     }
 
     const project = await Project.findById(task.project);
-    if (!project || !isProjectMember(project, req.user)) {
-      return res.status(403).json({ message: 'Not authorized to delete this task' });
+    if (!project) {
+      return res.status(404).json({ message: 'Parent project not found' });
+    }
+
+    const role = getEffectiveRole(project, req.user, req.userRole);
+    if (!isManagerialRole(role)) {
+      return res.status(403).json({
+        message: 'Only project owners, leads, or admins can delete tasks',
+      });
     }
 
     await Task.findByIdAndDelete(req.params.id);
-    res.status(200).json({ message: 'Task deleted successfully' });
+    return res.status(200).json({ message: 'Task deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: 'Error deleting task', error: error.message });
+    return res.status(500).json({ message: 'Error deleting task', error: error.message });
   }
 };
