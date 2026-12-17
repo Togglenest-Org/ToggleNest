@@ -7,6 +7,7 @@ import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import ProjectHealthPanel from '../../components/dashboard/ProjectHealthPanel';
+import ActivityFeedPanel from '../../components/dashboard/ActivityFeedPanel';
 import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 import taskService from '../../services/taskService';
@@ -201,6 +202,8 @@ export default function Dashboard() {
                 </Card>
               </div>
             </div>
+
+            <ActivityFeedPanel projects={projects} />
 
             <div className="flex flex-col items-start justify-between gap-4 rounded-lg bg-neutral-900 p-6 text-white sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">

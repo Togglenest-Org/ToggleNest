@@ -3,6 +3,7 @@ import {
   addProjectMember,
   createProject,
   deleteProject,
+  getProjectActivity,
   getProjectById,
   getProjectHealth,
   getProjects,
@@ -36,6 +37,12 @@ router.get(
   '/:id/health',
   requireProjectRole('owner', 'lead', 'member'),
   getProjectHealth
+);
+
+router.get(
+  '/:id/activity',
+  requireProjectRole('owner', 'lead', 'member'),
+  getProjectActivity
 );
 
 router.post(

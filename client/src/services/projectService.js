@@ -35,6 +35,17 @@ const projectService = {
         authConfig(token, sprint ? { sprint } : undefined),
       ),
     ),
+  getActivity: (id, token, options = {}) => {
+    const params = {};
+    if (options.limit) params.limit = options.limit;
+    if (options.targetType) params.targetType = options.targetType;
+    return request(
+      api.get(
+        `/projects/${id}/activity`,
+        authConfig(token, Object.keys(params).length ? params : undefined),
+      ),
+    );
+  },
   create: (payload, token) => request(api.post('/projects', payload, authConfig(token))),
   addMember: (id, email, token, role) =>
     request(

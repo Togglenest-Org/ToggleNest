@@ -1,5 +1,6 @@
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
+import { logActivity } from '../utils/logActivity.js';
 
 const ARCHIVED_READ_ONLY_MESSAGE =
   'This project is archived and read-only. Restore it to make changes.';
@@ -60,6 +61,7 @@ export const createTask = async (req, res) => {
 
     const resolvedColumn = column || 'To Do';
     const isCompleted = resolvedColumn === 'Done' || Boolean(req.body.isCompleted);
+    const trimmedSprint = typeof sprint === 'string' ? sprint.trim() : '';
 
     const task = await Task.create({
       title,
@@ -67,12 +69,24 @@ export const createTask = async (req, res) => {
       column: isCompleted ? 'Done' : resolvedColumn,
       priority: priority || 'medium',
       dueDate: dueDate || undefined,
-      sprint: typeof sprint === 'string' ? sprint.trim() : '',
+      sprint: trimmedSprint,
       project: projectId,
       assignedTo,
       isCompleted,
       completedAt: isCompleted ? new Date() : null,
       completedBy: isCompleted ? req.user : null,
+    });
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action: 'task_created',
+      targetType: 'task',
+      targetId: task._id,
+      summary: trimmedSprint
+        ? `created task "${task.title}" in ${task.column} (${trimmedSprint})`
+        : `created task "${task.title}" in ${task.column}`,
+      metadata: { column: task.column, sprint: trimmedSprint, priority: task.priority },
     });
 
     await task.populate('assignedTo', 'name email role');
@@ -180,6 +194,7 @@ export const updateTask = async (req, res) => {
       }
     }
 
+    const previousColumn = task.column;
     const updates = {};
     for (const field of [
       'title',
@@ -224,6 +239,40 @@ export const updateTask = async (req, res) => {
       runValidators: true,
     }).populate('assignedTo', 'name email role');
 
+    // Determine the most specific audit log entry for this update
+    let action = 'task_updated';
+    let summary = `updated task "${updatedTask.title}"`;
+    const metadata = {};
+
+    if (nextCompleted && !wasCompleted) {
+      action = 'task_completed';
+      summary = `completed task "${updatedTask.title}"`;
+    } else if (!nextCompleted && wasCompleted) {
+      action = 'task_reopened';
+      summary = `reopened task "${updatedTask.title}" into ${updatedTask.column}`;
+      metadata.column = updatedTask.column;
+    } else if (updates.column && updates.column !== previousColumn) {
+      action = 'task_moved';
+      summary = `moved "${updatedTask.title}" from ${previousColumn} to ${updates.column}`;
+      metadata.from = previousColumn;
+      metadata.to = updates.column;
+    } else if (updates.sprint !== undefined && updates.sprint !== task.sprint) {
+      summary = updates.sprint
+        ? `assigned "${updatedTask.title}" to ${updates.sprint}`
+        : `removed "${updatedTask.title}" from ${task.sprint}`;
+      metadata.sprint = updates.sprint;
+    }
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action,
+      targetType: 'task',
+      targetId: updatedTask._id,
+      summary,
+      metadata,
+    });
+
     return res.status(200).json(updatedTask);
   } catch (error) {
     return res.status(500).json({ message: 'Error updating task', error: error.message });
@@ -256,6 +305,16 @@ export const deleteTask = async (req, res) => {
     }
 
     await Task.findByIdAndDelete(req.params.id);
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action: 'task_deleted',
+      targetType: 'task',
+      targetId: task._id,
+      summary: `deleted task "${task.title}"`,
+    });
+
     return res.status(200).json({ message: 'Task deleted successfully' });
   } catch (error) {
     return res.status(500).json({ message: 'Error deleting task', error: error.message });

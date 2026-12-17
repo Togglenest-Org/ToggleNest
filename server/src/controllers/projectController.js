@@ -1,6 +1,8 @@
 import Project from '../models/Project.js';
 import Task from '../models/Task.js';
 import User from '../models/User.js';
+import ActivityLog from '../models/ActivityLog.js';
+import { logActivity } from '../utils/logActivity.js';
 
 const DAY_MS = 86400000;
 const ARCHIVED_READ_ONLY_MESSAGE =
@@ -57,6 +59,15 @@ export const createProject = async (req, res) => {
       ...(startDate ? { startDate: new Date(startDate) } : {}),
       ...(targetEndDate ? { targetEndDate: new Date(targetEndDate) } : {}),
       ...(sprints !== undefined ? { sprints: sanitizeSprints(sprints) } : {}),
+    });
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action: 'project_created',
+      targetType: 'project',
+      targetId: project._id,
+      summary: `created project "${project.title}"`,
     });
 
     await project.populate([
@@ -118,6 +129,41 @@ export const getProjectById = async (req, res) => {
   }
 };
 
+// @desc    Get recent activity logs for a project
+// @route   GET /api/projects/:id/activity?limit=25&targetType=...
+export const getProjectActivity = async (req, res) => {
+  try {
+    const parsedLimit = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isNaN(parsedLimit)
+      ? 25
+      : Math.max(1, Math.min(parsedLimit, 100));
+
+    const filter = { project: req.params.id };
+    if (['project', 'task', 'member'].includes(req.query.targetType)) {
+      filter.targetType = req.query.targetType;
+    }
+
+    const [items, total] = await Promise.all([
+      ActivityLog.find(filter)
+        .populate('actor', 'name email role avatar')
+        .sort({ createdAt: -1 })
+        .limit(limit),
+      ActivityLog.countDocuments(filter),
+    ]);
+
+    return res.status(200).json({
+      projectId: req.params.id,
+      items,
+      total,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: 'Error fetching project activity',
+      error: error.message,
+    });
+  }
+};
+
 // @desc    Archive or restore a project board (Owner or Global Admin)
 // @route   PATCH /api/projects/:id/archive
 export const toggleArchiveProject = async (req, res) => {
@@ -133,6 +179,18 @@ export const toggleArchiveProject = async (req, res) => {
     project.archivedBy = nextArchived ? req.user : null;
 
     await project.save();
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action: nextArchived ? 'project_archived' : 'project_restored',
+      targetType: 'project',
+      targetId: project._id,
+      summary: nextArchived
+        ? `archived board "${project.title}"`
+        : `restored board "${project.title}"`,
+    });
+
     await project.populate([
       { path: 'owner', select: 'name email role' },
       { path: 'members', select: 'name email role' },
@@ -598,7 +656,7 @@ export const addProjectMember = async (req, res) => {
 
     const member = await User.findOne({
       email: req.body.email.trim().toLowerCase(),
-    }).select('_id');
+    }).select('_id name email');
 
     if (!member) {
       return res.status(404).json({ message: 'No registered user found with that email' });
@@ -618,6 +676,16 @@ export const addProjectMember = async (req, res) => {
 
       project.memberRoles.set(member._id.toString(), assignedRole);
       await project.save();
+
+      await logActivity({
+        project: project._id,
+        actor: req.user,
+        action: 'member_added',
+        targetType: 'member',
+        targetId: member._id,
+        summary: `added ${member.name || member.email} as ${assignedRole}`,
+        metadata: { memberId: member._id, role: assignedRole },
+      });
     }
 
     await project.populate([
@@ -666,6 +734,20 @@ export const updateMemberRole = async (req, res) => {
       { path: 'members', select: 'name email role' },
     ]);
 
+    const targetMember = project.members.find(
+      (m) => m._id.toString() === userId.toString()
+    );
+
+    await logActivity({
+      project: project._id,
+      actor: req.user,
+      action: 'member_role_updated',
+      targetType: 'member',
+      targetId: userId,
+      summary: `changed ${targetMember?.name || 'a member'}'s role to ${role}`,
+      metadata: { memberId: userId, role },
+    });
+
     return res.status(200).json(formatProject(project, req.user, req.userRole));
   } catch (error) {
     return res.status(500).json({ message: 'Error updating member role', error: error.message });
@@ -681,17 +763,31 @@ export const updateProject = async (req, res) => {
     }
 
     const updates = {};
-    if (req.body.title !== undefined) updates.title = req.body.title;
-    if (req.body.description !== undefined) updates.description = req.body.description;
-    if (req.body.columns !== undefined) updates.columns = req.body.columns;
+    const changedLabels = [];
+
+    if (req.body.title !== undefined) {
+      updates.title = req.body.title;
+      changedLabels.push('title');
+    }
+    if (req.body.description !== undefined) {
+      updates.description = req.body.description;
+      changedLabels.push('description');
+    }
+    if (req.body.columns !== undefined) {
+      updates.columns = req.body.columns;
+      changedLabels.push('columns');
+    }
     if (req.body.startDate !== undefined) {
       updates.startDate = req.body.startDate ? new Date(req.body.startDate) : null;
+      changedLabels.push('start date');
     }
     if (req.body.targetEndDate !== undefined) {
       updates.targetEndDate = req.body.targetEndDate ? new Date(req.body.targetEndDate) : null;
+      changedLabels.push('target deadline');
     }
     if (req.body.sprints !== undefined) {
       updates.sprints = sanitizeSprints(req.body.sprints);
+      changedLabels.push('sprints');
     }
 
     const updatedProject = await Project.findByIdAndUpdate(
@@ -702,17 +798,32 @@ export const updateProject = async (req, res) => {
       .populate('owner', 'name email role')
       .populate('members', 'name email role');
 
+    if (changedLabels.length > 0) {
+      await logActivity({
+        project: updatedProject._id,
+        actor: req.user,
+        action: 'project_updated',
+        targetType: 'project',
+        targetId: updatedProject._id,
+        summary: `updated project ${changedLabels.join(', ')}`,
+        metadata: { changedFields: changedLabels },
+      });
+    }
+
     return res.status(200).json(formatProject(updatedProject, req.user, req.userRole));
   } catch (error) {
     return res.status(500).json({ message: 'Error updating project', error: error.message });
   }
 };
 
-// @desc    Delete a project and its tasks (Owner or Global Admin)
+// @desc    Delete a project, its tasks, and its activity logs (Owner or Global Admin)
 // @route   DELETE /api/projects/:id
 export const deleteProject = async (req, res) => {
   try {
-    await Task.deleteMany({ project: req.params.id });
+    await Promise.all([
+      Task.deleteMany({ project: req.params.id }),
+      ActivityLog.deleteMany({ project: req.params.id }),
+    ]);
     await Project.findByIdAndDelete(req.params.id);
     return res.status(200).json({ message: 'Project deleted successfully' });
   } catch (error) {
