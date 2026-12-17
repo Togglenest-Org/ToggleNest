@@ -11,6 +11,7 @@ import {
   Plus,
   Settings,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import Logo from '../Logo';
@@ -26,6 +27,7 @@ const navLinks = [
   { label: 'Projects', icon: FolderKanban, to: '/projects' },
   { label: 'Tasks', icon: CalendarClock, to: '/tasks' },
   { label: 'Kanban', icon: KanbanSquare, to: '/kanban' },
+  { label: 'Teams', icon: Users, to: '/teams' },
   { label: 'Profile', icon: User, to: '/profile' },
   { label: 'Settings', icon: Settings, to: '/organization/settings' },
 ];
@@ -84,8 +86,16 @@ export default function PlatformNavbar() {
 
         <ThemeToggle />
 
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-900 text-xs font-semibold text-white ring-2 ring-transparent transition hover:ring-neutral-200">
-          {user?.name?.charAt(0) || 'U'}
+        <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-xs font-semibold text-white ring-2 ring-transparent transition hover:ring-neutral-200">
+          {user?.avatar ? (
+            <img
+              src={user.avatar}
+              alt={`${user.name || 'User'} profile`}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            user?.name?.charAt(0) || 'U'
+          )}
         </div>
 
         <button

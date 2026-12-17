@@ -11,7 +11,7 @@ import projectService from '../../services/projectService';
 import taskService from '../../services/taskService';
 
 const defaultColumns = ['To Do', 'In Progress', 'In Review', 'Done'];
-const emptyForm = { title: '', description: '', priority: 'medium', dueDate: '' };
+const emptyForm = { title: '', description: '', priority: 'medium', dueDate: '', assignedTo: [] };
 
 const priorityVariant = (priority) => {
   if (priority === 'high' || priority === 'urgent') return 'danger';
@@ -87,7 +87,7 @@ export default function KanbanPage() {
 
   const openTaskDialog = (columnTitle) => {
     setActiveColumn(columnTitle);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, assignedTo: user?._id ? [user._id] : [] });
     setError('');
     setDialogOpen(true);
   };
@@ -96,6 +96,10 @@ export default function KanbanPage() {
     event.preventDefault();
     if (!selectedProjectId) {
       setError('Create a project before adding tasks.');
+      return;
+    }
+    if (!form.assignedTo.length) {
+      setError('Select at least one team member to assign this task.');
       return;
     }
 
@@ -110,6 +114,7 @@ export default function KanbanPage() {
         priority: form.priority,
         dueDate: form.dueDate || '',
         column: activeColumn,
+        assignedTo: form.assignedTo,
       }, token);
       setTasks((current) => [created, ...current]);
       setDialogOpen(false);
@@ -236,7 +241,9 @@ export default function KanbanPage() {
                                   <div className="min-w-0 flex-1">
                                     <h3 className="text-sm font-semibold text-neutral-900">{task.title}</h3>
                                     {task.description ? <p className="mt-1 line-clamp-2 text-xs text-neutral-500">{task.description}</p> : null}
-                                    <p className="mt-1 text-xs text-neutral-500">Owner: {task.assignedTo?.[0]?.name || user?.name || 'You'}</p>
+                                    <p className="mt-1 text-xs text-neutral-500">
+                                      Assigned to: {task.assignedTo?.map((member) => member.name).filter(Boolean).join(', ') || 'Unassigned'}
+                                    </p>
                                     <div className="mt-3 flex items-center justify-between">
                                       <Badge variant={priorityVariant(task.priority)} className="px-2.5 py-0.5 text-[11px]">
                                         {task.priority}
@@ -298,6 +305,31 @@ export default function KanbanPage() {
                   className="mt-1.5 w-full rounded-md border border-neutral-200 px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
                 />
               </label>
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-neutral-700">Assign to team members</legend>
+                {selectedProject?.members?.length ? (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {selectedProject.members.map((member) => (
+                      <label key={member._id} className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2 text-sm text-neutral-700">
+                        <input
+                          type="checkbox"
+                          checked={form.assignedTo.includes(member._id)}
+                          onChange={(event) => setForm((current) => ({
+                            ...current,
+                            assignedTo: event.target.checked
+                              ? [...new Set([...current.assignedTo, member._id])]
+                              : current.assignedTo.filter((id) => id !== member._id),
+                          }))}
+                          className="h-4 w-4 accent-neutral-900"
+                        />
+                        <span className="truncate">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-neutral-500">Add members to this project from Teams to assign them.</p>
+                )}
+              </fieldset>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-neutral-700">
                   Priority

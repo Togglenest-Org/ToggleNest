@@ -10,7 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 import taskService from '../../services/taskService';
 
-const emptyForm = { title: '', description: '', projectId: '', priority: 'medium', dueDate: '' };
+const emptyForm = { title: '', description: '', projectId: '', priority: 'medium', dueDate: '', assignedTo: [] };
 
 const priorityVariant = (priority) => {
   if (priority === 'high' || priority === 'urgent') return 'danger';
@@ -35,6 +35,7 @@ export default function TasksPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const selectedProject = projects.find((project) => project._id === form.projectId);
 
   useEffect(() => {
     let active = true;
@@ -66,7 +67,11 @@ export default function TasksPage() {
 
   const openCreateDialog = () => {
     setEditingTask(null);
-    setForm({ ...emptyForm, projectId: projects[0]?._id || '' });
+    setForm({
+      ...emptyForm,
+      projectId: projects[0]?._id || '',
+      assignedTo: user?._id ? [user._id] : [],
+    });
     setError('');
     setDialogOpen(true);
   };
@@ -79,6 +84,7 @@ export default function TasksPage() {
       projectId: task.project?._id || task.project || '',
       priority: task.priority || 'medium',
       dueDate: task.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : '',
+      assignedTo: (task.assignedTo || []).map((member) => member._id || member),
     });
     setError('');
     setDialogOpen(true);
@@ -88,6 +94,10 @@ export default function TasksPage() {
     event.preventDefault();
     if (!form.projectId) {
       setError('Create a project before adding tasks.');
+      return;
+    }
+    if (!form.assignedTo.length) {
+      setError('Select at least one team member to assign this task.');
       return;
     }
 
@@ -100,6 +110,7 @@ export default function TasksPage() {
       projectId: form.projectId,
       priority: form.priority,
       dueDate: form.dueDate || '',
+      assignedTo: form.assignedTo,
     };
 
     try {
@@ -182,7 +193,7 @@ export default function TasksPage() {
           <div className="grid gap-4 xl:grid-cols-2">
             {tasks.map((task) => {
               const isDone = task.column === 'Done';
-              const assignee = task.assignedTo?.[0]?.name || user?.name || 'You';
+                const assignee = task.assignedTo?.map((member) => member.name).filter(Boolean).join(', ') || 'Unassigned';
               return (
                 <Card key={task._id} className="transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
                   <div className="flex items-start justify-between gap-4">
@@ -262,13 +273,47 @@ export default function TasksPage() {
                 <select
                   required
                   value={form.projectId}
-                  onChange={(event) => setForm((current) => ({ ...current, projectId: event.target.value }))}
+                  onChange={(event) => {
+                    const projectId = event.target.value;
+                    const project = projects.find((item) => item._id === projectId);
+                    const isMember = project?.members?.some((member) => member._id === user?._id);
+                    setForm((current) => ({
+                      ...current,
+                      projectId,
+                      assignedTo: isMember && user?._id ? [user._id] : [],
+                    }));
+                  }}
                   className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 bg-white px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
                 >
                   <option value="" disabled>Select a project</option>
                   {projects.map((project) => <option key={project._id} value={project._id}>{project.title}</option>)}
                 </select>
               </label>
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-neutral-700">Assign to team members</legend>
+                {selectedProject?.members?.length ? (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {selectedProject.members.map((member) => (
+                      <label key={member._id} className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2 text-sm text-neutral-700">
+                        <input
+                          type="checkbox"
+                          checked={form.assignedTo.includes(member._id)}
+                          onChange={(event) => setForm((current) => ({
+                            ...current,
+                            assignedTo: event.target.checked
+                              ? [...new Set([...current.assignedTo, member._id])]
+                              : current.assignedTo.filter((id) => id !== member._id),
+                          }))}
+                          className="h-4 w-4 accent-neutral-900"
+                        />
+                        <span className="truncate">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-neutral-500">Add members to this project from Teams to assign them.</p>
+                )}
+              </fieldset>
               <label className="block text-sm font-medium text-neutral-700">
                 Description
                 <textarea

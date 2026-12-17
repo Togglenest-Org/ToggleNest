@@ -1,4 +1,5 @@
 import Project from '../models/Project.js';
+import User from '../models/User.js';
 
 // @desc    Create a new project
 // @route   POST /api/projects
@@ -26,6 +27,7 @@ export const getProjects = async (req, res) => {
     // Find projects where the user is a member
     const projects = await Project.find({ members: req.user })
       .populate('owner', 'name email') // Replaces the owner ID with their actual name/email
+      .populate('members', 'name email')
       .sort({ updatedAt: -1 });
 
     res.status(200).json(projects);
@@ -54,6 +56,47 @@ export const getProjectById = async (req, res) => {
     res.status(200).json(project);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching project', error: error.message });
+  }
+};
+
+// @desc    Add a registered user to a project's team
+// @route   POST /api/projects/:id/members
+export const addProjectMember = async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+
+    if (project.owner.toString() !== req.user.toString()) {
+      return res.status(403).json({ message: 'Only the project owner can add team members' });
+    }
+
+    if (typeof req.body.email !== 'string' || !req.body.email.trim()) {
+      return res.status(400).json({ message: 'A member email is required' });
+    }
+
+    const member = await User.findOne({ email: req.body.email.trim().toLowerCase() }).select('_id');
+    if (!member) {
+      return res.status(404).json({ message: 'No registered user found with that email' });
+    }
+
+    const alreadyMember = project.members.some(
+      (projectMember) => projectMember.toString() === member._id.toString(),
+    );
+    if (!alreadyMember) {
+      project.members.push(member._id);
+      await project.save();
+    }
+
+    await project.populate([
+      { path: 'owner', select: 'name email' },
+      { path: 'members', select: 'name email' },
+    ]);
+
+    return res.status(alreadyMember ? 200 : 201).json(project);
+  } catch (error) {
+    return res.status(500).json({ message: 'Error adding project member', error: error.message });
   }
 };
 

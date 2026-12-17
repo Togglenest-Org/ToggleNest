@@ -10,6 +10,7 @@ import {
   Shield,
   User,
   FolderKanban,
+  Users,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { buttonClassName } from '../ui/buttonClassName';
@@ -21,6 +22,7 @@ const workspaceRoutes = [
   { label: 'Projects', icon: FolderKanban, path: '/projects', end: true },
   { label: 'Tasks', icon: CalendarClock, path: '/tasks', end: true },
   { label: 'Kanban', icon: KanbanSquare, path: '/kanban', end: true },
+  { label: 'Teams', icon: Users, path: '/teams', end: true },
 ];
 
 const manageRoutes = [

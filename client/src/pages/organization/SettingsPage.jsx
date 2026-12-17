@@ -8,20 +8,42 @@ import Input from '../../components/ui/Input';
 import Button from '../../components/ui/Button';
 import { useAuth } from '../../context/AuthContext';
 import { workspace } from '../../data/mockData';
+import authService from '../../services/authService';
 
 export default function SettingsPage() {
-  const { user } = useAuth();
+  const { user, token, updateUser } = useAuth();
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const [form, setForm] = useState({
     name: workspace.name,
     displayName: user?.name || 'Alex Morgan',
     email: user?.email || 'alex@example.com',
   });
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2500);
+    setSaved(false);
+    setError('');
+    setSaving(true);
+    try {
+      const updatedUser = await authService.updateProfile(token, {
+        name: form.displayName,
+        email: form.email,
+      });
+      updateUser(updatedUser);
+      setForm((currentForm) => ({
+        ...currentForm,
+        displayName: updatedUser.name,
+        email: updatedUser.email,
+      }));
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2500);
+    } catch (requestError) {
+      setError(requestError.message || 'Could not save your profile.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const toggleRow = 'flex items-center justify-between rounded-lg border border-neutral-200 px-4 py-3';
@@ -67,11 +89,14 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="flex items-center gap-3 pt-1">
-                <Button type="submit">Save changes</Button>
+                <Button type="submit" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save changes'}
+                </Button>
                 {saved ? (
                   <span className="animate-fade-in text-sm font-medium text-emerald-600">Saved ✓</span>
                 ) : null}
               </div>
+              {error ? <p className="text-sm text-rose-600">{error}</p> : null}
             </form>
           </Card>
 

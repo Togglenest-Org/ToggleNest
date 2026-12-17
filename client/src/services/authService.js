@@ -38,6 +38,15 @@ const authService = {
         .catch(handleError),
     );
   },
+  updateProfile: async (token, profile) => {
+    return handleResponse(
+      api
+        .put('/auth/profile', profile, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        .catch(handleError),
+    );
+  },
 };
 
 export default authService;

@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 
 const AuthContext = createContext(null);
 
@@ -29,6 +29,12 @@ export function AuthProvider({ children }) {
     localStorage.setItem(USER_KEY, JSON.stringify(userData));
   };
 
+  const updateUser = useCallback((userData) => {
+    const updatedUser = { ...user, ...userData };
+    setUser(updatedUser);
+    localStorage.setItem(USER_KEY, JSON.stringify(updatedUser));
+  }, [user]);
+
   const logout = () => {
     setUser(null);
     setToken(null);
@@ -37,8 +43,8 @@ export function AuthProvider({ children }) {
   };
 
   const value = useMemo(
-    () => ({ user, token, isAuthenticated: Boolean(token), login, logout }),
-    [user, token],
+    () => ({ user, token, isAuthenticated: Boolean(token), login, updateUser, logout }),
+    [user, token, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

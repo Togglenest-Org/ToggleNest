@@ -10,6 +10,7 @@ import KanbanPage from '../pages/kanban/KanbanPage';
 import ProfilePage from '../pages/profile/ProfilePage';
 import BoardsPage from '../pages/organization/BoardsPage';
 import SettingsPage from '../pages/organization/SettingsPage';
+import TeamsPage from '../pages/organization/TeamsPage';
 import BoardPage from '../pages/board/BoardPage';
 import ProtectedRoute from './ProtectedRoute';
 
@@ -23,6 +24,7 @@ export default function AppRoutes() {
 
       <Route path="/organization" element={<ProtectedRoute><BoardsPage /></ProtectedRoute>} />
       <Route path="/organization/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+      <Route path="/teams" element={<ProtectedRoute><TeamsPage /></ProtectedRoute>} />
       <Route path="/board/:boardId" element={<ProtectedRoute><BoardPage /></ProtectedRoute>} />
 
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
