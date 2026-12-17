@@ -110,17 +110,24 @@ export default function KanbanPage() {
     [tasks, selectedProjectId, activeSprintFilter],
   );
 
-  const columns = useMemo(() => {
-    const titles = [...(selectedProject?.columns?.length ? selectedProject.columns : defaultColumns)];
-    projectTasks.forEach((task) => {
-      if (task.column && !titles.includes(task.column)) titles.push(task.column);
-    });
-    return titles.map((title) => ({
-      id: title,
-      title,
-      tasks: projectTasks.filter((task) => task.column === title),
-    }));
-  }, [projectTasks, selectedProject]);
+  const baseTitles = selectedProject?.columns?.length ? selectedProject.columns : defaultColumns;
+  const titles = [...baseTitles];
+  const tasksByColumn = new Map(titles.map((title) => [title, []]));
+
+  for (const task of projectTasks) {
+    const col = task.column || 'To Do';
+    if (!tasksByColumn.has(col)) {
+      titles.push(col);
+      tasksByColumn.set(col, []);
+    }
+    tasksByColumn.get(col).push(task);
+  }
+
+  const columns = titles.map((title) => ({
+    id: title,
+    title,
+    tasks: tasksByColumn.get(title) || [],
+  }));
 
   const openTaskDialog = (columnTitle) => {
     setActiveColumn(columnTitle);

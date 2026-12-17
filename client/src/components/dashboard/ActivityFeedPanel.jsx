@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   Archive,
@@ -65,32 +65,38 @@ export default function ActivityFeedPanel({ projects }) {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const activeProjectId = projects.some((p) => p._id === selectedProjectId)
     ? selectedProjectId
     : projects[0]?._id || '';
 
-  const loadActivity = useCallback(async () => {
-    if (!token || !activeProjectId) return;
-    setLoading(true);
-    setError('');
-    try {
-      const data = await projectService.getActivity(activeProjectId, token, {
-        limit,
-        targetType,
-      });
-      setItems(data.items || []);
-      setTotal(data.total || 0);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [token, activeProjectId, limit, targetType]);
-
   useEffect(() => {
-    loadActivity();
-  }, [loadActivity]);
+    let active = true;
+    if (!token || !activeProjectId) return () => { active = false; };
+
+    const fetchActivity = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const data = await projectService.getActivity(activeProjectId, token, {
+          limit,
+          targetType,
+        });
+        if (active) {
+          setItems(data.items || []);
+          setTotal(data.total || 0);
+        }
+      } catch (requestError) {
+        if (active) setError(requestError.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    fetchActivity();
+    return () => { active = false; };
+  }, [token, activeProjectId, limit, targetType, refreshTick]);
 
   if (!projects.length) return null;
 
@@ -128,7 +134,7 @@ export default function ActivityFeedPanel({ projects }) {
             type="button"
             variant="outline"
             size="sm"
-            onClick={loadActivity}
+            onClick={() => setRefreshTick((tick) => tick + 1)}
             disabled={loading}
           >
             <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
