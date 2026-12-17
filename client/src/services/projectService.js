@@ -21,7 +21,13 @@ const authConfig = (token, params) => ({
 });
 
 const projectService = {
-  list: (token) => request(api.get('/projects', authConfig(token))),
+  list: (token, archived) =>
+    request(
+      api.get(
+        '/projects',
+        authConfig(token, archived ? { archived } : undefined),
+      ),
+    ),
   getHealth: (id, token, sprint) =>
     request(
       api.get(
@@ -43,6 +49,14 @@ const projectService = {
       api.patch(
         `/projects/${id}/members/${userId}/role`,
         { role },
+        authConfig(token),
+      ),
+    ),
+  setArchive: (id, isArchived, token) =>
+    request(
+      api.patch(
+        `/projects/${id}/archive`,
+        { isArchived },
         authConfig(token),
       ),
     ),

@@ -1,6 +1,9 @@
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
 
+const ARCHIVED_READ_ONLY_MESSAGE =
+  'This project is archived and read-only. Restore it to make changes.';
+
 const getEffectiveRole = (project, userId, userRole) =>
   userRole === 'admin' ? 'admin' : project.getMemberRole(userId);
 
@@ -18,6 +21,10 @@ export const createTask = async (req, res) => {
     const project = await Project.findById(projectId);
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
+    }
+
+    if (project.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
     }
 
     const role = getEffectiveRole(project, req.user, req.userRole);
@@ -75,16 +82,17 @@ export const createTask = async (req, res) => {
   }
 };
 
-// @desc    Get all tasks in projects the user belongs to (Global admins see all)
+// @desc    Get all tasks in active projects the user belongs to (Global admins see all active)
 // @route   GET /api/tasks
 export const getAllTasks = async (req, res) => {
   try {
-    let query = {};
+    const projectFilter =
+      req.userRole === 'admin'
+        ? { isArchived: { $ne: true } }
+        : { members: req.user, isArchived: { $ne: true } };
 
-    if (req.userRole !== 'admin') {
-      const projects = await Project.find({ members: req.user }).select('_id');
-      query = { project: { $in: projects.map((project) => project._id) } };
-    }
+    const activeProjects = await Project.find(projectFilter).select('_id');
+    const query = { project: { $in: activeProjects.map((project) => project._id) } };
 
     const tasks = await Task.find(query)
       .populate('project', 'title')
@@ -135,6 +143,10 @@ export const updateTask = async (req, res) => {
       return res.status(404).json({ message: 'Parent project not found' });
     }
 
+    if (project.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+    }
+
     const role = getEffectiveRole(project, req.user, req.userRole);
     if (!role) {
       return res.status(403).json({ message: 'Not authorized to update this task' });
@@ -183,7 +195,6 @@ export const updateTask = async (req, res) => {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     }
 
-    // Keep completion metadata synchronized with column changes or explicit toggles
     const wasCompleted = Boolean(task.isCompleted || task.column === 'Done');
     let nextCompleted = wasCompleted;
 
@@ -231,6 +242,10 @@ export const deleteTask = async (req, res) => {
     const project = await Project.findById(task.project);
     if (!project) {
       return res.status(404).json({ message: 'Parent project not found' });
+    }
+
+    if (project.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
     }
 
     const role = getEffectiveRole(project, req.user, req.userRole);

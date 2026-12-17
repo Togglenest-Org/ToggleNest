@@ -3,6 +3,8 @@ import Task from '../models/Task.js';
 import User from '../models/User.js';
 
 const DAY_MS = 86400000;
+const ARCHIVED_READ_ONLY_MESSAGE =
+  'This project is archived and read-only. Restore it to make changes.';
 
 const startOfDay = (value) => {
   const date = new Date(value);
@@ -68,15 +70,23 @@ export const createProject = async (req, res) => {
   }
 };
 
-// @desc    Get all projects for the logged-in user (Global admins see all)
+// @desc    Get projects for the logged-in user (active by default; ?archived=true|all)
 // @route   GET /api/projects
 export const getProjects = async (req, res) => {
   try {
     const filter = req.userRole === 'admin' ? {} : { members: req.user };
+    const archivedParam = String(req.query.archived || '').toLowerCase();
+
+    if (archivedParam === 'true') {
+      filter.isArchived = true;
+    } else if (archivedParam !== 'all') {
+      filter.isArchived = { $ne: true };
+    }
 
     const projects = await Project.find(filter)
       .populate('owner', 'name email role')
       .populate('members', 'name email role')
+      .populate('archivedBy', 'name email')
       .sort({ updatedAt: -1 });
 
     const enriched = projects.map((project) =>
@@ -95,7 +105,8 @@ export const getProjectById = async (req, res) => {
   try {
     const project = await Project.findById(req.params.id)
       .populate('owner', 'name email role')
-      .populate('members', 'name email role');
+      .populate('members', 'name email role')
+      .populate('archivedBy', 'name email');
 
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
@@ -104,6 +115,36 @@ export const getProjectById = async (req, res) => {
     return res.status(200).json(formatProject(project, req.user, req.userRole));
   } catch (error) {
     return res.status(500).json({ message: 'Error fetching project', error: error.message });
+  }
+};
+
+// @desc    Archive or restore a project board (Owner or Global Admin)
+// @route   PATCH /api/projects/:id/archive
+export const toggleArchiveProject = async (req, res) => {
+  try {
+    const project = req.project;
+    const nextArchived =
+      typeof req.body.isArchived === 'boolean'
+        ? req.body.isArchived
+        : !Boolean(project.isArchived);
+
+    project.isArchived = nextArchived;
+    project.archivedAt = nextArchived ? new Date() : null;
+    project.archivedBy = nextArchived ? req.user : null;
+
+    await project.save();
+    await project.populate([
+      { path: 'owner', select: 'name email role' },
+      { path: 'members', select: 'name email role' },
+      { path: 'archivedBy', select: 'name email' },
+    ]);
+
+    return res.status(200).json(formatProject(project, req.user, req.userRole));
+  } catch (error) {
+    return res.status(500).json({
+      message: 'Error updating archive status',
+      error: error.message,
+    });
   }
 };
 
@@ -124,7 +165,6 @@ export const getProjectHealth = async (req, res) => {
       .populate('assignedTo', 'name email role')
       .sort({ createdAt: 1 });
 
-    // Match sprint by _id or name if requested
     const matchedSprint = sprintQuery
       ? (project.sprints || []).find(
           (item) => item._id.toString() === sprintQuery || item.name === sprintQuery
@@ -149,7 +189,6 @@ export const getProjectHealth = async (req, res) => {
     const getCompletionDate = (task) =>
       startOfDay(task.completedAt || task.updatedAt || task.createdAt || today);
 
-    // Resolve timeline start and deadline
     let timelineStart = startOfDay(project.startDate || project.createdAt || today);
     let targetEndDate = project.targetEndDate ? startOfDay(project.targetEndDate) : null;
     let deadlineSource = targetEndDate ? 'project' : 'estimated';
@@ -172,7 +211,6 @@ export const getProjectHealth = async (req, res) => {
       }
     }
 
-    // Ensure timeline start precedes any early tasks and precedes deadline
     if (tasks.length > 0) {
       const earliestTask = startOfDay(tasks[0].createdAt || timelineStart);
       if (earliestTask < timelineStart && !matchedSprint) {
@@ -197,7 +235,6 @@ export const getProjectHealth = async (req, res) => {
     ).length;
     const completionRate = totalTasks ? Math.round((completedCount / totalTasks) * 100) : 0;
 
-    // Velocity & finish date projection
     const totalWindowDays = Math.max(1, Math.round((targetEndDate - timelineStart) / DAY_MS));
     const elapsedDays = Math.max(1, Math.round((today - timelineStart) / DAY_MS) + 1);
     const daysRemainingToDeadline = Math.round((targetEndDate - today) / DAY_MS);
@@ -227,7 +264,6 @@ export const getProjectHealth = async (req, res) => {
       willFinishOnTime = predictedFinishDate <= targetEndDate;
     }
 
-    // Per-member workload & bottleneck detection
     const workloadMap = new Map();
     for (const member of project.members || []) {
       const id = member._id.toString();
@@ -326,7 +362,6 @@ export const getProjectHealth = async (req, res) => {
 
     memberWorkload.sort((a, b) => b.open - a.open || b.total - a.total);
 
-    // Health status, score (0-100), and human-readable reasons
     let status = 'on_track';
     let healthScore = 100;
     const reasons = [];
@@ -412,10 +447,8 @@ export const getProjectHealth = async (req, res) => {
       healthScore = Math.max(5, Math.min(100, healthScore));
     }
 
-    // Build Burndown & Forecast series (sampled cleanly to <= 20 points)
     const burndownSeries = [];
     if (totalTasks > 0) {
-      // Cap projection horizon so very slow pace never compresses the historical chart
       const maxProjectionDate = addDays(
         targetEndDate,
         Math.max(14, Math.min(45, Math.round(totalWindowDays * 0.75)))
@@ -454,7 +487,6 @@ export const getProjectHealth = async (req, res) => {
         .map((ts) => new Date(ts));
 
       for (const pointDate of sortedDates) {
-        // Ideal line: linear burn from totalTasks on timelineStart to 0 on targetEndDate
         let idealRemaining = null;
         if (pointDate <= targetEndDate) {
           const daysFromStart = Math.max(0, (pointDate - timelineStart) / DAY_MS);
@@ -463,7 +495,6 @@ export const getProjectHealth = async (req, res) => {
           );
         }
 
-        // Actual remaining up to today
         let actualRemaining = null;
         if (pointDate <= today) {
           const doneByDate = completedTasksList.filter(
@@ -472,7 +503,6 @@ export const getProjectHealth = async (req, res) => {
           actualRemaining = Math.max(0, totalTasks - doneByDate);
         }
 
-        // Projected remaining from today onward
         let projectedRemaining = null;
         if (pointDate >= today && remainingCount > 0) {
           const daysAfterToday = Math.max(0, (pointDate - today) / DAY_MS);
@@ -558,6 +588,10 @@ export const addProjectMember = async (req, res) => {
   try {
     const project = req.project;
 
+    if (project.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+    }
+
     if (typeof req.body.email !== 'string' || !req.body.email.trim()) {
       return res.status(400).json({ message: 'A member email is required' });
     }
@@ -607,6 +641,10 @@ export const updateMemberRole = async (req, res) => {
     const { userId } = req.params;
     const project = req.project;
 
+    if (project.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+    }
+
     if (!['lead', 'member'].includes(role)) {
       return res.status(400).json({ message: 'Project role must be lead or member' });
     }
@@ -638,6 +676,10 @@ export const updateMemberRole = async (req, res) => {
 // @route   PUT /api/projects/:id
 export const updateProject = async (req, res) => {
   try {
+    if (req.project?.isArchived) {
+      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+    }
+
     const updates = {};
     if (req.body.title !== undefined) updates.title = req.body.title;
     if (req.body.description !== undefined) updates.description = req.body.description;

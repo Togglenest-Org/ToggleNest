@@ -6,6 +6,7 @@ import {
   getProjectById,
   getProjectHealth,
   getProjects,
+  toggleArchiveProject,
   updateMemberRole,
   updateProject,
 } from '../controllers/projectController.js';
@@ -24,6 +25,12 @@ router.route('/:id')
   .get(requireProjectRole('owner', 'lead', 'member'), getProjectById)
   .put(requireProjectRole('owner', 'lead'), updateProject)
   .delete(requireProjectRole('owner'), deleteProject);
+
+router.patch(
+  '/:id/archive',
+  requireProjectRole('owner'),
+  toggleArchiveProject
+);
 
 router.get(
   '/:id/health',
