@@ -59,6 +59,7 @@ export const getProjectById = async (req, res) => {
   }
 };
 
+<<<<<<< HEAD
 // @desc    Add a registered user to a project's team
 // @route   POST /api/projects/:id/members
 export const addProjectMember = async (req, res) => {
@@ -100,6 +101,8 @@ export const addProjectMember = async (req, res) => {
   }
 };
 
+=======
+>>>>>>> b66912f99a808f9302cef129f81e6c231d548308
 // @desc    Update a project
 // @route   PUT (or PATCH) /api/projects/:id
 export const updateProject = async (req, res) => {

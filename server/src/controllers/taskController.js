@@ -49,12 +49,21 @@ export const createTask = async (req, res) => {
   }
 };
 
+<<<<<<< HEAD
 // @desc    Get all tasks in projects the logged-in user belongs to
 // @route   GET /api/tasks
 export const getAllTasks = async (req, res) => {
   try {
     const projects = await Project.find({ members: req.user }).select('_id');
     const tasks = await Task.find({ project: { $in: projects.map((project) => project._id) } })
+=======
+// @desc    Get ALL tasks for the logged-in user (for the global backlog)
+// @route   GET /api/tasks
+export const getAllTasks = async (req, res) => {
+  try {
+    // Find all tasks where this user is assigned
+    const tasks = await Task.find({ assignedTo: req.user })
+>>>>>>> b66912f99a808f9302cef129f81e6c231d548308
       .populate('project', 'title') // TasksPage needs this to display the project title!
       .populate('assignedTo', 'name email')
       .sort({ createdAt: -1 });
@@ -69,6 +78,7 @@ export const getAllTasks = async (req, res) => {
 // @route   GET /api/tasks/:id
 export const getTasks = async (req, res) => {
   try {
+<<<<<<< HEAD
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
@@ -77,6 +87,9 @@ export const getTasks = async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to view this project' });
     }
 
+=======
+    // Fixed: req.params.id (lowercase 'i')
+>>>>>>> b66912f99a808f9302cef129f81e6c231d548308
     const tasks = await Task.find({ project: req.params.id })
       .populate('assignedTo', 'name email')
       .sort({ createdAt: -1 });
@@ -120,9 +133,15 @@ export const updateTask = async (req, res) => {
 
     const updatedTask = await Task.findByIdAndUpdate(
       req.params.id,
+<<<<<<< HEAD
       updates,
       { returnDocument: 'after', runValidators: true },
     ).populate('assignedTo', 'name email');
+=======
+      req.body,
+     { returnDocument: 'after' } // Returns the newly updated task
+    );
+>>>>>>> b66912f99a808f9302cef129f81e6c231d548308
 
     res.status(200).json(updatedTask);
   } catch (error) {
@@ -140,11 +159,14 @@ export const deleteTask = async (req, res) => {
       return res.status(404).json({ message: 'Task not found' });
     }
 
+<<<<<<< HEAD
     const project = await Project.findById(task.project);
     if (!project || !isProjectMember(project, req.user)) {
       return res.status(403).json({ message: 'Not authorized to delete this task' });
     }
 
+=======
+>>>>>>> b66912f99a808f9302cef129f81e6c231d548308
     await Task.findByIdAndDelete(req.params.id);
     res.status(200).json({ message: 'Task deleted successfully' });
   } catch (error) {
