@@ -94,3 +94,39 @@ export const deleteProject = async (req, res) => {
     res.status(500).json({ message: 'Error deleting project', error: error.message });
   }
 };
+
+// @desc    Archive or restore a project
+// @route   PATCH /api/projects/:id/archive
+export const setProjectArchive = async (req, res) => {
+  try {
+    if (typeof req.body?.isArchived !== 'boolean') {
+      return res.status(400).json({ message: 'isArchived must be a boolean' });
+    }
+
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+
+    if (project.owner.toString() !== req.user.toString()) {
+      return res.status(403).json({ message: 'Not authorized to archive this project' });
+    }
+
+    project.isArchived = req.body.isArchived;
+    project.archivedAt = req.body.isArchived ? new Date() : null;
+    project.archivedBy = req.body.isArchived ? req.user : null;
+    await project.save();
+
+    await project.populate([
+      { path: 'owner', select: 'name email' },
+      { path: 'members', select: 'name email' },
+    ]);
+
+    return res.status(200).json(project);
+  } catch (error) {
+    return res.status(500).json({
+      message: 'Error updating project archive status',
+      error: error.message,
+    });
+  }
+};
