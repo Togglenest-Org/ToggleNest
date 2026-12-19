@@ -20,6 +20,11 @@ const taskSchema = new mongoose.Schema(
       type: String,
       default: 'To Do',
     },
+    sprint: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     assignedTo: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -33,6 +38,19 @@ const taskSchema = new mongoose.Schema(
     },
     dueDate: {
       type: Date,
+    },
+    isCompleted: {
+      type: Boolean,
+      default: false,
+    },
+    completedAt: {
+      type: Date,
+      default: null,
+    },
+    completedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     tags: [
       {
