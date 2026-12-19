@@ -7,7 +7,7 @@ manage team membership, assign tasks, and track work through a
 Kanban-style workflow.
 
 > **Repository branch:**
-> [`develop`](https://github.com/Togglenest-Org/ToggleNest/tree/develop)\
+> [`main`](https://github.com/Togglenest-Org/ToggleNest/tree/main)\
 > **Project code:** `PRD-WEB-2026-104`\
 > **SRS version:** `1.2`
 
