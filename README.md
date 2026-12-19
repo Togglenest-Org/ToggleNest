@@ -1,4 +1,4 @@
-[Uploading README.md…]()
+
 # ToggleNest -- Team Task and Workflow Management Platform
 
 ToggleNest is a collaborative project and task management web
@@ -39,7 +39,7 @@ an Express/Node.js REST API backed by MongoDB.
 
 ## Features in This Codebase
 
-The following capabilities are represented in the supplied `develop`
+The following capabilities are represented in the supplied `main`
 branch source:
 
 ### Authentication and user profiles
@@ -523,7 +523,7 @@ unrelated changes.
   Project code      PRD-WEB-2026-104
   SRS version       1.2
   Repository        https://github.com/Togglenest-Org/ToggleNest
-  Branch reviewed   `develop`
+  Branch reviewed   `main`
 
 ------------------------------------------------------------------------
 
