@@ -11,7 +11,7 @@ export const protect = async (req, res, next) => {
     const token = req.headers.authorization.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    const user = await User.findById(decoded.id).select('_id role');
+    const user = await User.findById(decoded.id).select('_id role name');
     if (!user) {
       return res.status(401).json({ message: 'Not authorized, user not found' });
     }
@@ -19,6 +19,7 @@ export const protect = async (req, res, next) => {
     // Keep req.user as an ID string so existing controllers remain compatible
     req.user = user._id.toString();
     req.userRole = user.role || 'member';
+    req.userName = user.name || 'A teammate';
     return next();
   } catch (error) {
     return res.status(401).json({ message: 'Not authorized, token failed' });

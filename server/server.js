@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import authRoutes from './src/routes/authRoutes.js';
 import projectRoutes from './src/routes/projectRoutes.js';
 import taskRoutes from './src/routes/taskRoutes.js';
-
+import notificationRoutes from './src/routes/notificationRoutes.js';
 // Load environment variables
 dotenv.config();
 
@@ -27,6 +27,7 @@ mongoose
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Basic test route
 app.get('/api', (req, res) => {

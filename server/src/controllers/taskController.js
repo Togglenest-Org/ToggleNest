@@ -1,3 +1,4 @@
+import { getProjectTeamIds, notifyUsers } from '../utils/notificationHub.js';
 import Task from '../models/Task.js';
 import Project from '../models/Project.js';
 import { logActivity } from '../utils/logActivity.js';
@@ -88,6 +89,30 @@ export const createTask = async (req, res) => {
         : `created task "${task.title}" in ${task.column}`,
       metadata: { column: task.column, sprint: trimmedSprint, priority: task.priority },
     });
+
+    const actorName = req.userName || 'A teammate';
+
+    await notifyUsers({
+      recipientIds: task.assignedTo,
+      actorId: req.user,
+      projectId: project._id,
+      taskId: task._id,
+      type: 'task_assigned',
+      title: 'New task assigned',
+      message: `${actorName} assigned you to "${task.title}" in ${project.title}.`,
+    });
+
+    if (isCompleted) {
+      await notifyUsers({
+        recipientIds: getProjectTeamIds(project),
+        actorId: req.user,
+        projectId: project._id,
+        taskId: task._id,
+        type: 'task_completed',
+        title: 'Task completed',
+        message: `${actorName} completed "${task.title}" in ${project.title}.`,
+      });
+    }
 
     await task.populate('assignedTo', 'name email role');
     return res.status(201).json(task);
@@ -194,6 +219,9 @@ export const updateTask = async (req, res) => {
       }
     }
 
+    const previousAssignees = new Set(
+      (task.assignedTo || []).map((member) => String(member._id || member))
+    );
     const previousColumn = task.column;
     const updates = {};
     for (const field of [
@@ -273,6 +301,63 @@ export const updateTask = async (req, res) => {
       metadata,
     });
 
+    const actorName = req.userName || 'A teammate';
+    const currentAssignees = (updatedTask.assignedTo || []).map((member) =>
+      String(member._id || member)
+    );
+    const newlyAssigned = currentAssignees.filter((id) => !previousAssignees.has(id));
+    const existingAssignees = currentAssignees.filter((id) => previousAssignees.has(id));
+
+    if (newlyAssigned.length) {
+      await notifyUsers({
+        recipientIds: newlyAssigned,
+        actorId: req.user,
+        projectId: project._id,
+        taskId: updatedTask._id,
+        type: 'task_assigned',
+        title: 'Task assigned to you',
+        message: `${actorName} assigned you to "${updatedTask.title}" in ${project.title}.`,
+      });
+    }
+
+    if (nextCompleted && !wasCompleted) {
+      await notifyUsers({
+        recipientIds: getProjectTeamIds(project),
+        actorId: req.user,
+        projectId: project._id,
+        taskId: updatedTask._id,
+        type: 'task_completed',
+        title: 'Task completed',
+        message: `${actorName} completed "${updatedTask.title}" in ${project.title}.`,
+      });
+    } else if (
+      existingAssignees.length &&
+      (updatedTask.column !== previousColumn ||
+        (!nextCompleted && wasCompleted) ||
+        updates.title !== undefined ||
+        updates.description !== undefined ||
+        updates.priority !== undefined ||
+        updates.dueDate !== undefined ||
+        updates.sprint !== undefined)
+    ) {
+      const updateMessage =
+        !nextCompleted && wasCompleted
+          ? `${actorName} reopened "${updatedTask.title}" into ${updatedTask.column} in ${project.title}.`
+          : updatedTask.column !== previousColumn
+            ? `${actorName} moved "${updatedTask.title}" to ${updatedTask.column} in ${project.title}.`
+            : `${actorName} updated "${updatedTask.title}" in ${project.title}.`;
+
+      await notifyUsers({
+        recipientIds: existingAssignees,
+        actorId: req.user,
+        projectId: project._id,
+        taskId: updatedTask._id,
+        type: 'task_updated',
+        title: 'Task updated',
+        message: updateMessage,
+      });
+    }
+
     return res.status(200).json(updatedTask);
   } catch (error) {
     return res.status(500).json({ message: 'Error updating task', error: error.message });
@@ -313,6 +398,17 @@ export const deleteTask = async (req, res) => {
       targetType: 'task',
       targetId: task._id,
       summary: `deleted task "${task.title}"`,
+    });
+
+    const actorName = req.userName || 'A teammate';
+    await notifyUsers({
+      recipientIds: task.assignedTo,
+      actorId: req.user,
+      projectId: project._id,
+      taskId: task._id,
+      type: 'task_updated',
+      title: 'Task deleted',
+      message: `${actorName} deleted "${task.title}" from ${project.title}.`,
     });
 
     return res.status(200).json({ message: 'Task deleted successfully' });

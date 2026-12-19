@@ -2,7 +2,9 @@ import Project from '../models/Project.js';
 import Task from '../models/Task.js';
 import User from '../models/User.js';
 import ActivityLog from '../models/ActivityLog.js';
+import Notification from '../models/Notification.js';
 import { logActivity } from '../utils/logActivity.js';
+import { getProjectTeamIds, notifyUsers } from '../utils/notificationHub.js';
 
 const DAY_MS = 86400000;
 const ARCHIVED_READ_ONLY_MESSAGE =
@@ -189,6 +191,18 @@ export const toggleArchiveProject = async (req, res) => {
       summary: nextArchived
         ? `archived board "${project.title}"`
         : `restored board "${project.title}"`,
+    });
+
+    const actorName = req.userName || 'A teammate';
+    await notifyUsers({
+      recipientIds: getProjectTeamIds(project),
+      actorId: req.user,
+      projectId: project._id,
+      type: 'project_updated',
+      title: nextArchived ? 'Board archived' : 'Board restored',
+      message: nextArchived
+        ? `${actorName} archived "${project.title}" (read-only).`
+        : `${actorName} restored "${project.title}".`,
     });
 
     await project.populate([
@@ -686,6 +700,16 @@ export const addProjectMember = async (req, res) => {
         summary: `added ${member.name || member.email} as ${assignedRole}`,
         metadata: { memberId: member._id, role: assignedRole },
       });
+
+      const actorName = req.userName || 'A teammate';
+      await notifyUsers({
+        recipientIds: [member._id],
+        actorId: req.user,
+        projectId: project._id,
+        type: 'member_added',
+        title: 'Added to project',
+        message: `${actorName} added you to "${project.title}" as ${assignedRole}.`,
+      });
     }
 
     await project.populate([
@@ -748,6 +772,16 @@ export const updateMemberRole = async (req, res) => {
       metadata: { memberId: userId, role },
     });
 
+    const actorName = req.userName || 'A teammate';
+    await notifyUsers({
+      recipientIds: [userId],
+      actorId: req.user,
+      projectId: project._id,
+      type: 'project_updated',
+      title: 'Project role updated',
+      message: `${actorName} changed your role to ${role} in "${project.title}".`,
+    });
+
     return res.status(200).json(formatProject(project, req.user, req.userRole));
   } catch (error) {
     return res.status(500).json({ message: 'Error updating member role', error: error.message });
@@ -808,6 +842,16 @@ export const updateProject = async (req, res) => {
         summary: `updated project ${changedLabels.join(', ')}`,
         metadata: { changedFields: changedLabels },
       });
+
+      const actorName = req.userName || 'A teammate';
+      await notifyUsers({
+        recipientIds: getProjectTeamIds(updatedProject),
+        actorId: req.user,
+        projectId: updatedProject._id,
+        type: 'project_updated',
+        title: 'Project updated',
+        message: `${actorName} updated ${changedLabels.join(', ')} in "${updatedProject.title}".`,
+      });
     }
 
     return res.status(200).json(formatProject(updatedProject, req.user, req.userRole));
@@ -816,15 +860,33 @@ export const updateProject = async (req, res) => {
   }
 };
 
-// @desc    Delete a project, its tasks, and its activity logs (Owner or Global Admin)
+// @desc    Delete a project, its tasks, activity logs, and notifications (Owner or Global Admin)
 // @route   DELETE /api/projects/:id
 export const deleteProject = async (req, res) => {
   try {
+    const project = req.project || (await Project.findById(req.params.id));
+    const teamIds = getProjectTeamIds(project);
+    const projectTitle = project?.title || 'a project';
+
     await Promise.all([
       Task.deleteMany({ project: req.params.id }),
       ActivityLog.deleteMany({ project: req.params.id }),
+      Notification.deleteMany({ project: req.params.id }),
     ]);
     await Project.findByIdAndDelete(req.params.id);
+
+    if (teamIds.length) {
+      const actorName = req.userName || 'A teammate';
+      await notifyUsers({
+        recipientIds: teamIds,
+        actorId: req.user,
+        projectId: null,
+        type: 'project_updated',
+        title: 'Project deleted',
+        message: `${actorName} deleted project "${projectTitle}".`,
+      });
+    }
+
     return res.status(200).json({ message: 'Project deleted successfully' });
   } catch (error) {
     return res.status(500).json({ message: 'Error deleting project', error: error.message });
