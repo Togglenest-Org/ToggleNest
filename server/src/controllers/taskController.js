@@ -145,52 +145,74 @@ export const getTasks = async (req, res) => {
 
 // @desc    Update a task (Managers: any task; Members: assigned tasks only, no reassignment)
 // @route   PATCH /api/tasks/:id
+// @desc    Update a task (Members can edit details; only managers can reassign)
+// @route   PATCH /api/tasks/:id
 export const updateTask = async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
+
     if (!task) {
       return res.status(404).json({ message: 'Task not found' });
     }
 
     const project = await Project.findById(task.project);
+
     if (!project) {
       return res.status(404).json({ message: 'Parent project not found' });
     }
 
     if (project.isArchived) {
-      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+      return res.status(400).json({
+        message: ARCHIVED_READ_ONLY_MESSAGE,
+      });
     }
 
     const role = getEffectiveRole(project, req.user, req.userRole);
+
     if (!role) {
-      return res.status(403).json({ message: 'Not authorized to update this task' });
+      return res.status(403).json({
+        message: 'Not authorized to update this task',
+      });
     }
 
     const canManage = isManagerialRole(role);
 
+    // Only managers can assign or reassign tasks.
     if (req.body.assignedTo !== undefined) {
       if (!canManage) {
         return res.status(403).json({
-          message: 'Only project owners, leads, or admins can reassign tasks',
+          message: 'Only team leaders, owners, or admins can reassign tasks',
         });
       }
 
       if (!Array.isArray(req.body.assignedTo)) {
-        return res.status(400).json({ message: 'Assignees must be a list of project members' });
+        return res.status(400).json({
+          message: 'Assignees must be a list of project members',
+        });
       }
 
       if (
         req.body.assignedTo.some(
-          (memberId) => !project.members.some((member) => member.toString() === String(memberId))
+          (memberId) =>
+            !project.members.some(
+              (member) => member.toString() === String(memberId)
+            )
         )
       ) {
-        return res.status(400).json({ message: 'Tasks can only be assigned to project members' });
+        return res.status(400).json({
+          message: 'Tasks can only be assigned to project members',
+        });
       }
     }
 
     const previousColumn = task.column;
+    const wasCompleted = Boolean(
+      task.isCompleted || task.column === 'Done'
+    );
+
     const updates = {};
-    for (const field of [
+
+    const editableFields = [
       'title',
       'description',
       'column',
@@ -199,19 +221,30 @@ export const updateTask = async (req, res) => {
       'dueDate',
       'tags',
       'checklists',
-      'assignedTo',
-    ]) {
-      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    ];
+
+    for (const field of editableFields) {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
     }
 
-    const wasCompleted = Boolean(task.isCompleted || task.column === 'Done');
+    // Assignment changes are restricted to managers.
+    if (canManage && req.body.assignedTo !== undefined) {
+      updates.assignedTo = req.body.assignedTo;
+    }
+
     let nextCompleted = wasCompleted;
 
     if (req.body.isCompleted !== undefined) {
       nextCompleted = Boolean(req.body.isCompleted);
+
       if (nextCompleted && updates.column === undefined) {
         updates.column = 'Done';
-      } else if (!nextCompleted && (updates.column === undefined || updates.column === 'Done')) {
+      } else if (
+        !nextCompleted &&
+        (updates.column === undefined || updates.column === 'Done')
+      ) {
         updates.column = 'In Progress';
       }
     } else if (updates.column !== undefined) {
@@ -228,12 +261,15 @@ export const updateTask = async (req, res) => {
       updates.completedBy = null;
     }
 
-    const updatedTask = await Task.findByIdAndUpdate(req.params.id, updates, {
-      returnDocument: 'after',
-      runValidators: true,
-    }).populate('assignedTo', 'name email role');
+    const updatedTask = await Task.findByIdAndUpdate(
+      req.params.id,
+      updates,
+      {
+        returnDocument: 'after',
+        runValidators: true,
+      }
+    ).populate('assignedTo', 'name email role');
 
-    // Determine the most specific audit log entry for this update
     let action = 'task_updated';
     let summary = `updated task "${updatedTask.title}"`;
     const metadata = {};
@@ -245,15 +281,22 @@ export const updateTask = async (req, res) => {
       action = 'task_reopened';
       summary = `reopened task "${updatedTask.title}" into ${updatedTask.column}`;
       metadata.column = updatedTask.column;
-    } else if (updates.column && updates.column !== previousColumn) {
+    } else if (
+      updates.column &&
+      updates.column !== previousColumn
+    ) {
       action = 'task_moved';
       summary = `moved "${updatedTask.title}" from ${previousColumn} to ${updates.column}`;
       metadata.from = previousColumn;
       metadata.to = updates.column;
-    } else if (updates.sprint !== undefined && updates.sprint !== task.sprint) {
+    } else if (
+      updates.sprint !== undefined &&
+      updates.sprint !== task.sprint
+    ) {
       summary = updates.sprint
         ? `assigned "${updatedTask.title}" to ${updates.sprint}`
         : `removed "${updatedTask.title}" from ${task.sprint}`;
+
       metadata.sprint = updates.sprint;
     }
 
@@ -269,35 +312,41 @@ export const updateTask = async (req, res) => {
 
     return res.status(200).json(updatedTask);
   } catch (error) {
-    return res.status(500).json({ message: 'Error updating task', error: error.message });
+    return res.status(500).json({
+      message: 'Error updating task',
+      error: error.message,
+    });
   }
 };
-
 // @desc    Delete a task (Owner, Lead, or Global Admin only)
 // @route   DELETE /api/tasks/:id
 export const deleteTask = async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
+
     if (!task) {
       return res.status(404).json({ message: 'Task not found' });
     }
 
     const project = await Project.findById(task.project);
+
     if (!project) {
       return res.status(404).json({ message: 'Parent project not found' });
     }
 
     if (project.isArchived) {
-      return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
+      return res.status(400).json({
+        message: ARCHIVED_READ_ONLY_MESSAGE,
+      });
     }
 
-   const role = getEffectiveRole(project, req.user, req.userRole);
+    const role = getEffectiveRole(project, req.user, req.userRole);
 
-if (!role) {
-  return res.status(403).json({
-    message: 'You are not a member of this project',
-  });
-}
+    if (!isManagerialRole(role)) {
+      return res.status(403).json({
+        message: 'Only project owners, leads, or admins can delete tasks',
+      });
+    }
 
     await Task.findByIdAndDelete(req.params.id);
 
@@ -310,8 +359,13 @@ if (!role) {
       summary: `deleted task "${task.title}"`,
     });
 
-    return res.status(200).json({ message: 'Task deleted successfully' });
+    return res.status(200).json({
+      message: 'Task deleted successfully',
+    });
   } catch (error) {
-    return res.status(500).json({ message: 'Error deleting task', error: error.message });
+    return res.status(500).json({
+      message: 'Error deleting task',
+      error: error.message,
+    });
   }
 };
