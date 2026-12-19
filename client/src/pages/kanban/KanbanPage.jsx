@@ -1,6 +1,6 @@
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Flag, GripVertical, Plus, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Flag, GripVertical, Plus, RotateCcw,Pencil,X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageLayout from '../../components/layout/PageLayout';
 import PageHeader from '../../components/ui/PageHeader';
@@ -46,6 +46,9 @@ export default function KanbanPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeColumn, setActiveColumn] = useState('To Do');
   const [form, setForm] = useState(emptyForm);
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [isEditingTask, setIsEditingTask] = useState(false);
+  const [taskForm, setTaskForm] = useState({title: '',description: '',priority: 'medium',dueDate: '',sprint: '',});
 
   useEffect(() => {
     let active = true;
@@ -184,6 +187,89 @@ export default function KanbanPage() {
       setSaving(false);
     }
   };
+
+const openTaskDetails = (task) => {
+  setSelectedTask(task);
+  setIsEditingTask(false);
+
+  setTaskForm({
+    title: task.title || '',
+    description: task.description || '',
+    priority: task.priority || 'medium',
+    dueDate: task.dueDate
+      ? new Date(task.dueDate).toISOString().slice(0, 10)
+      : '',
+    sprint: task.sprint || '',
+  });
+
+  setError('');
+};
+
+const handleSaveTask = async (event) => {
+  event.preventDefault();
+
+  if (!selectedTask) return;
+
+  setSaving(true);
+  setError('');
+
+  try {
+    const updated = await taskService.update(
+      selectedTask._id,
+      {
+        title: taskForm.title.trim(),
+        description: taskForm.description.trim(),
+        priority: taskForm.priority,
+        dueDate: taskForm.dueDate || null,
+        sprint: taskForm.sprint.trim(),
+      },
+      token,
+    );
+
+    setTasks((current) =>
+      current.map((task) =>
+        task._id === updated._id ? updated : task
+      )
+    );
+
+    setSelectedTask(updated);
+    setIsEditingTask(false);
+    setNotice('Task updated successfully.');
+  } catch (requestError) {
+    setError(requestError.message);
+  } finally {
+    setSaving(false);
+  }
+};
+
+const handleDeleteTask = async () => {
+  if (!selectedTask) return;
+
+  const confirmed = window.confirm(
+    `Are you sure you want to delete "${selectedTask.title}"?`
+  );
+
+  if (!confirmed) return;
+
+  setSaving(true);
+  setError('');
+
+  try {
+    await taskService.remove(selectedTask._id, token);
+
+    setTasks((current) =>
+      current.filter((task) => task._id !== selectedTask._id)
+    );
+
+    setSelectedTask(null);
+    setIsEditingTask(false);
+    setNotice('Task deleted successfully.');
+  } catch (requestError) {
+    setError(requestError.message);
+  } finally {
+    setSaving(false);
+  }
+};
 
   const handleToggleComplete = async (event, task) => {
     event.stopPropagation();
@@ -364,7 +450,7 @@ export default function KanbanPage() {
                       <div className="space-y-2.5">
                         {column.tasks.map((task, index) => {
                           const isDone = Boolean(task.isCompleted || task.column === 'Done');
-                          const canEditTask = canManageProject || isAssignedToUser(task);
+                          const canEditTask = true;
                           const isToggling = togglingId === task._id;
 
                           return (
@@ -372,13 +458,14 @@ export default function KanbanPage() {
                               key={task._id}
                               draggableId={task._id}
                               index={index}
-                              isDragDisabled={!canEditTask}
+                              isDragDisabled={false}
                             >
                               {(dragProvided, dragSnapshot) => (
                                 <div
                                   ref={dragProvided.innerRef}
                                   {...dragProvided.draggableProps}
                                   {...dragProvided.dragHandleProps}
+                                  onClick={() => openTaskDetails(task)}
                                   className={`rounded-md border bg-white p-3.5 shadow-sm transition ${
                                     dragSnapshot.isDragging
                                       ? 'border-neutral-900 shadow-lg'
@@ -616,5 +703,233 @@ export default function KanbanPage() {
         </div>
       ) : null}
     </PageLayout>
+
+    
   );
+  {selectedTask ? (
+  <div
+    className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+    onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !saving) {
+        setSelectedTask(null);
+        setIsEditingTask(false);
+      }
+    }}
+  >
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-neutral-900">
+          {isEditingTask ? 'Edit Task' : 'Task Details'}
+        </h2>
+
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => {
+            setSelectedTask(null);
+            setIsEditingTask(false);
+          }}
+          className="rounded-md p-2 text-neutral-500 hover:bg-neutral-100"
+        >
+          ✕
+        </button>
+      </div>
+
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-rose-600">
+          {error}
+        </p>
+      ) : null}
+
+      {isEditingTask ? (
+        <form onSubmit={handleSaveTask} className="mt-5 space-y-4">
+          <label className="block text-sm font-medium text-neutral-700">
+            Task name
+            <input
+              required
+              maxLength={200}
+              value={taskForm.title}
+              onChange={(event) =>
+                setTaskForm((current) => ({
+                  ...current,
+                  title: event.target.value,
+                }))
+              }
+              className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 px-3 text-sm"
+            />
+          </label>
+
+          <label className="block text-sm font-medium text-neutral-700">
+            Description
+            <textarea
+              rows={4}
+              maxLength={1000}
+              value={taskForm.description}
+              onChange={(event) =>
+                setTaskForm((current) => ({
+                  ...current,
+                  description: event.target.value,
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
+            />
+          </label>
+
+          <label className="block text-sm font-medium text-neutral-700">
+            Sprint
+            <select
+              value={taskForm.sprint}
+              onChange={(event) =>
+                setTaskForm((current) => ({
+                  ...current,
+                  sprint: event.target.value,
+                }))
+              }
+              className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 bg-white px-3 text-sm"
+            >
+              <option value="">No sprint</option>
+              {projectSprints.map((sprint) => (
+                <option
+                  key={sprint._id || sprint.name}
+                  value={sprint.name}
+                >
+                  {sprint.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm font-medium text-neutral-700">
+              Priority
+              <select
+                value={taskForm.priority}
+                onChange={(event) =>
+                  setTaskForm((current) => ({
+                    ...current,
+                    priority: event.target.value,
+                  }))
+                }
+                className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 bg-white px-3 text-sm"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+
+            <label className="block text-sm font-medium text-neutral-700">
+              Due date
+              <input
+                type="date"
+                value={taskForm.dueDate}
+                onChange={(event) =>
+                  setTaskForm((current) => ({
+                    ...current,
+                    dueDate: event.target.value,
+                  }))
+                }
+                className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 px-3 text-sm"
+              />
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setIsEditingTask(false)}
+              className="rounded-md border border-neutral-200 px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="mt-5 space-y-4">
+          <div>
+            <h3 className="text-xl font-semibold text-neutral-900">
+              {selectedTask.title}
+            </h3>
+            <p className="mt-2 whitespace-pre-wrap text-sm text-neutral-600">
+              {selectedTask.description || 'No description added.'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 rounded-lg bg-neutral-50 p-4 text-sm">
+            <div>
+              <p className="text-xs text-neutral-500">Status</p>
+              <p className="mt-1 font-medium text-neutral-800">
+                {selectedTask.column}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-neutral-500">Priority</p>
+              <p className="mt-1 font-medium text-neutral-800">
+                {selectedTask.priority}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-neutral-500">Sprint</p>
+              <p className="mt-1 font-medium text-neutral-800">
+                {selectedTask.sprint || 'No sprint'}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-neutral-500">Due date</p>
+              <p className="mt-1 font-medium text-neutral-800">
+                {formatDate(selectedTask.dueDate)}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs text-neutral-500">Assigned members</p>
+            <p className="mt-1 text-sm text-neutral-800">
+              {selectedTask.assignedTo
+                ?.map((member) => member.name)
+                .filter(Boolean)
+                .join(', ') || 'Unassigned'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-neutral-100 pt-4">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDeleteTask}
+              className="rounded-md border border-rose-200 px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+            >
+              Delete Task
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsEditingTask(true)}
+              className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+            >
+              Edit Task
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  </div>
+) : null}
 }

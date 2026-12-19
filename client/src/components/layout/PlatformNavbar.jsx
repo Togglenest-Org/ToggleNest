@@ -17,9 +17,11 @@ import {
 import Logo from '../Logo';
 import Button from '../ui/Button';
 import ThemeToggle from '../ui/ThemeToggle';
+import NotificationCenter from './NotificationCenter';
 import { useAuth } from '../../context/AuthContext';
 import { workspace } from '../../data/mockData';
 import { cn } from '../../lib/utils';
+
 
 const navLinks = [
   { label: 'Boards', icon: Layout, to: '/organization' },
@@ -103,6 +105,7 @@ export default function PlatformNavbar() {
         </div>
 
         <ThemeToggle />
+        <NotificationCenter />
 
         <span
           className={cn(

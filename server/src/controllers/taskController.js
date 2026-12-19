@@ -168,12 +168,6 @@ export const updateTask = async (req, res) => {
 
     const canManage = isManagerialRole(role);
 
-    if (!canManage && !isAssignedToTask(task, req.user)) {
-      return res.status(403).json({
-        message: 'Members can only update tasks assigned to them',
-      });
-    }
-
     if (req.body.assignedTo !== undefined) {
       if (!canManage) {
         return res.status(403).json({
@@ -297,12 +291,13 @@ export const deleteTask = async (req, res) => {
       return res.status(400).json({ message: ARCHIVED_READ_ONLY_MESSAGE });
     }
 
-    const role = getEffectiveRole(project, req.user, req.userRole);
-    if (!isManagerialRole(role)) {
-      return res.status(403).json({
-        message: 'Only project owners, leads, or admins can delete tasks',
-      });
-    }
+   const role = getEffectiveRole(project, req.user, req.userRole);
+
+if (!role) {
+  return res.status(403).json({
+    message: 'You are not a member of this project',
+  });
+}
 
     await Task.findByIdAndDelete(req.params.id);
 
