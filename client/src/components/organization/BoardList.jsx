@@ -1,10 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Archive, FolderKanban, Plus, RotateCcw } from 'lucide-react';
+import { Archive, Eye, FolderKanban, Plus, RotateCcw } from 'lucide-react';
 import { workspace } from '../../data/mockData';
 import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 import Button from '../ui/Button';
+import ArchivedBoardModal from '../projects/ArchivedBoardModal';
+
+const resolveProjectRole = (project, user, globalRole) => {
+  if (!project) return 'member';
+  const ownerId = project.owner?._id || project.owner;
+  return (
+    project.currentUserRole ||
+    (globalRole === 'admin'
+      ? 'admin'
+      : String(ownerId) === String(user?._id)
+        ? 'owner'
+        : 'member')
+  );
+};
 
 export default function BoardList() {
   const { token, user, role: globalRole, hasRole } = useAuth();
@@ -17,6 +31,7 @@ export default function BoardList() {
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [restoringId, setRestoringId] = useState('');
+  const [viewingArchivedProject, setViewingArchivedProject] = useState(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
@@ -33,7 +48,7 @@ export default function BoardList() {
       .finally(() => { if (active) setLoading(false); });
 
     return () => { active = false; };
-  }, [token]);
+  }, [token, viewMode]);
 
   const activeBoards = useMemo(
     () => projects.filter((project) => !project.isArchived),
@@ -84,13 +99,19 @@ export default function BoardList() {
       setProjects((current) =>
         current.map((item) => (item._id === restored._id ? restored : item)),
       );
-      setNotice(`Restored “${project.title}”.`);
+      setNotice(`Restored "${project.title}".`);
+      return true;
     } catch (requestError) {
       setError(requestError.message);
+      return false;
     } finally {
       setRestoringId('');
     }
   };
+
+  const viewingArchivedCanRestore = viewingArchivedProject
+    ? ['admin', 'owner'].includes(resolveProjectRole(viewingArchivedProject, user, globalRole))
+    : false;
 
   return (
     <div className="space-y-4">
@@ -179,7 +200,7 @@ export default function BoardList() {
               className="mt-1.5 h-10 w-full rounded-md border border-neutral-200 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
             />
           </label>
-          <Button type="submit" disabled={saving}>{saving ? 'Creating…' : 'Create'}</Button>
+          <Button type="submit" disabled={saving}>{saving ? 'Creating...' : 'Create'}</Button>
           <Button type="button" variant="outline" onClick={closeCreateForm} disabled={saving}>
             Cancel
           </Button>
@@ -187,26 +208,20 @@ export default function BoardList() {
       ) : null}
 
       {loading ? (
-        <p role="status" className="text-sm text-neutral-500">Loading boards…</p>
+        <p role="status" className="text-sm text-neutral-500">Loading boards...</p>
       ) : displayedBoards.length ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {displayedBoards.map((project) => {
             if (project.isArchived) {
-              const ownerId = project.owner?._id || project.owner;
-              const effectiveRole =
-                project.currentUserRole ||
-                (globalRole === 'admin'
-                  ? 'admin'
-                  : String(ownerId) === String(user?._id)
-                    ? 'owner'
-                    : 'member');
+              const effectiveRole = resolveProjectRole(project, user, globalRole);
               const canRestore = ['admin', 'owner'].includes(effectiveRole);
               const isRestoring = restoringId === project._id;
 
               return (
                 <div
                   key={project._id}
-                  className="flex aspect-video flex-col justify-between rounded-md border border-dashed border-neutral-300 bg-neutral-100 p-4 shadow-xs"
+                  onClick={() => setViewingArchivedProject(project)}
+                  className="flex aspect-video cursor-pointer flex-col justify-between rounded-md border border-dashed border-neutral-300 bg-neutral-100 p-4 shadow-xs transition hover:border-neutral-400 hover:bg-neutral-50"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="truncate font-semibold text-neutral-800">{project.title}</p>
@@ -217,21 +232,34 @@ export default function BoardList() {
                   <p className="line-clamp-2 text-xs text-neutral-500">
                     {project.description || 'Read-only archived board'}
                   </p>
-                  <div className="flex items-center justify-between pt-2">
+                  <div
+                    onClick={(event) => event.stopPropagation()}
+                    className="flex items-center justify-between gap-2 pt-2"
+                  >
                     <span className="text-[11px] capitalize text-neutral-500">
                       {effectiveRole}
                     </span>
-                    {canRestore ? (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={isRestoring}
-                        onClick={() => handleRestore(project)}
-                        className="inline-flex items-center gap-1 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50"
+                        onClick={() => setViewingArchivedProject(project)}
+                        className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100"
                       >
-                        <RotateCcw className="h-3 w-3" />
-                        {isRestoring ? 'Restoring…' : 'Restore'}
+                        <Eye className="h-3 w-3" />
+                        View
                       </button>
-                    ) : null}
+                      {canRestore ? (
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() => handleRestore(project)}
+                          className="inline-flex items-center gap-1 rounded-md bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {isRestoring ? 'Restoring...' : 'Restore'}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               );
@@ -267,7 +295,7 @@ export default function BoardList() {
               <Archive className="mx-auto h-8 w-8 text-neutral-300" />
               <p className="mt-3 text-sm font-medium text-neutral-700">No archived boards</p>
               <p className="mt-1 text-xs text-neutral-500">
-                Boards you archive from Projects will appear here and can be restored anytime.
+                Archived boards appear here in read-only mode until restored by an owner or admin.
               </p>
             </>
           ) : (
@@ -283,6 +311,22 @@ export default function BoardList() {
           )}
         </div>
       )}
+
+      {viewingArchivedProject ? (
+        <ArchivedBoardModal
+          project={viewingArchivedProject}
+          token={token}
+          canRestore={viewingArchivedCanRestore}
+          restoring={restoringId === viewingArchivedProject._id}
+          onClose={() => setViewingArchivedProject(null)}
+          onRestore={async (projectToRestore) => {
+            const restored = await handleRestore(projectToRestore);
+            if (restored) {
+              setViewingArchivedProject(null);
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

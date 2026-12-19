@@ -1,6 +1,16 @@
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Flag, GripVertical, Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  Archive,
+  CheckCircle2,
+  Flag,
+  GripVertical,
+  Lock,
+  Pencil,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageLayout from '../../components/layout/PageLayout';
 import PageHeader from '../../components/ui/PageHeader';
@@ -10,6 +20,7 @@ import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 import taskService from '../../services/taskService';
 
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const defaultColumns = ['To Do', 'In Progress', 'In Review', 'Done'];
 const emptyForm = {
   title: '',
@@ -37,6 +48,7 @@ export default function KanbanPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [archivedBoard, setArchivedBoard] = useState({ project: null, tasks: [] });
   const [selectedSprint, setSelectedSprint] = useState('');
   const [loading, setLoading] = useState(Boolean(token));
   const [saving, setSaving] = useState(false);
@@ -54,6 +66,7 @@ export default function KanbanPage() {
     priority: 'medium',
     dueDate: '',
     sprint: '',
+    assignedTo: [],
   });
 
   useEffect(() => {
@@ -83,10 +96,53 @@ export default function KanbanPage() {
   }, [token]);
 
   const requestedProjectId = searchParams.get('projectId');
-  const selectedProjectId = projects.some((project) => project._id === requestedProjectId)
-    ? requestedProjectId
-    : projects[0]?._id || '';
-  const selectedProject = projects.find((project) => project._id === selectedProjectId);
+  const isRequestedActive = projects.some((project) => project._id === requestedProjectId);
+
+  // If navigated directly to an archived project (?projectId=...), fetch it read-only
+  useEffect(() => {
+    if (!token || loading || !requestedProjectId || isRequestedActive) return undefined;
+    let active = true;
+
+    const loadArchivedBoard = async () => {
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const [projectRes, tasksRes] = await Promise.all([
+          fetch(`${API_BASE}/projects/${requestedProjectId}`, { headers }),
+          fetch(`${API_BASE}/tasks/${requestedProjectId}`, { headers }),
+        ]);
+
+        if (!projectRes.ok || !tasksRes.ok) return;
+        const [projectData, tasksData] = await Promise.all([
+          projectRes.json(),
+          tasksRes.json(),
+        ]);
+
+        if (active) {
+          setArchivedBoard({
+            project: projectData,
+            tasks: Array.isArray(tasksData) ? tasksData : [],
+          });
+        }
+      } catch {
+        // Ignore if user does not have access or ID is invalid
+      }
+    };
+
+    loadArchivedBoard();
+    return () => { active = false; };
+  }, [token, loading, requestedProjectId, isRequestedActive]);
+
+  const activeArchivedProject =
+    !isRequestedActive && archivedBoard.project?._id === requestedProjectId
+      ? archivedBoard.project
+      : null;
+
+  const selectedProject = isRequestedActive
+    ? projects.find((project) => project._id === requestedProjectId)
+    : activeArchivedProject || projects[0] || null;
+
+  const selectedProjectId = selectedProject?._id || '';
+  const isArchivedBoard = Boolean(selectedProject?.isArchived);
   const projectSprints = selectedProject?.sprints || [];
 
   const activeSprintFilter =
@@ -108,19 +164,22 @@ export default function KanbanPage() {
       (member) => String(member._id || member) === String(user?._id),
     );
 
-  const canEditSelectedTask = selectedTask
-    ? canManageProject || isAssignedToUser(selectedTask)
-    : false;
+  const canEditSelectedTask =
+    !isArchivedBoard && selectedTask
+      ? canManageProject || isAssignedToUser(selectedTask)
+      : false;
+
+  const boardTasksSource = activeArchivedProject ? archivedBoard.tasks : tasks;
 
   const projectTasks = useMemo(
     () =>
-      tasks.filter((task) => {
+      boardTasksSource.filter((task) => {
         if (String(task.project?._id || task.project) !== selectedProjectId) return false;
         if (activeSprintFilter === '__none__') return !task.sprint;
         if (activeSprintFilter) return task.sprint === activeSprintFilter;
         return true;
       }),
-    [tasks, selectedProjectId, activeSprintFilter],
+    [boardTasksSource, selectedProjectId, activeSprintFilter],
   );
 
   const baseTitles = selectedProject?.columns?.length ? selectedProject.columns : defaultColumns;
@@ -143,6 +202,7 @@ export default function KanbanPage() {
   }));
 
   const openTaskDialog = (columnTitle) => {
+    if (isArchivedBoard) return;
     setActiveColumn(columnTitle);
     setForm({
       ...emptyForm,
@@ -155,6 +215,7 @@ export default function KanbanPage() {
 
   const handleCreateTask = async (event) => {
     event.preventDefault();
+    if (isArchivedBoard) return;
     if (!selectedProjectId) {
       setError('Create a project before adding tasks.');
       return;
@@ -207,32 +268,40 @@ export default function KanbanPage() {
       priority: task.priority || 'medium',
       dueDate: task.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : '',
       sprint: task.sprint || '',
+      assignedTo: (task.assignedTo || []).map((member) => String(member._id || member)),
     });
     setError('');
   };
 
   const handleSaveTask = async (event) => {
     event.preventDefault();
-    if (!selectedTask || !canEditSelectedTask) return;
+    if (!selectedTask || !canEditSelectedTask || isArchivedBoard) return;
+
+    const payload = {
+      title: taskForm.title.trim(),
+      description: taskForm.description.trim(),
+      priority: taskForm.priority,
+      dueDate: taskForm.dueDate || null,
+      sprint: taskForm.sprint.trim(),
+    };
+
+    // Only owners, leads, and admins are allowed by backend RBAC to change assignees
+    if (canManageProject) {
+      payload.assignedTo = taskForm.assignedTo;
+    }
 
     setSaving(true);
     setError('');
     try {
-      const updated = await taskService.update(
-        selectedTask._id,
-        {
-          title: taskForm.title.trim(),
-          description: taskForm.description.trim(),
-          priority: taskForm.priority,
-          dueDate: taskForm.dueDate || null,
-          sprint: taskForm.sprint.trim(),
-        },
-        token,
-      );
+      const updated = await taskService.update(selectedTask._id, payload, token);
       setTasks((current) =>
         current.map((task) => (task._id === updated._id ? updated : task)),
       );
       setSelectedTask(updated);
+      setTaskForm((current) => ({
+        ...current,
+        assignedTo: (updated.assignedTo || []).map((member) => String(member._id || member)),
+      }));
       setIsEditingTask(false);
       setNotice('Task updated successfully.');
     } catch (requestError) {
@@ -243,7 +312,7 @@ export default function KanbanPage() {
   };
 
   const handleDeleteTask = async () => {
-    if (!selectedTask || !canManageProject) return;
+    if (!selectedTask || !canManageProject || isArchivedBoard) return;
 
     const confirmed = window.confirm(
       `Are you sure you want to delete "${selectedTask.title}"?`,
@@ -269,6 +338,8 @@ export default function KanbanPage() {
 
   const handleToggleComplete = async (event, task) => {
     event.stopPropagation();
+    if (isArchivedBoard) return;
+
     const isDone = Boolean(task.isCompleted || task.column === 'Done');
     setTogglingId(task._id);
     setError('');
@@ -291,7 +362,7 @@ export default function KanbanPage() {
   };
 
   const onDragEnd = async (result) => {
-    if (!result.destination) return;
+    if (isArchivedBoard || !result.destination) return;
     const { source, destination, draggableId } = result;
     if (source.droppableId === destination.droppableId && source.index === destination.index) return;
 
@@ -344,16 +415,23 @@ export default function KanbanPage() {
   };
 
   const pageError = error || (!token ? 'Sign in to use the Kanban board.' : '');
+  const selectableProjects = activeArchivedProject
+    ? [activeArchivedProject, ...projects]
+    : projects;
 
   return (
     <PageLayout>
       <div className="space-y-8">
         <PageHeader
-          eyebrow="Kanban"
-          title="Workflow board"
-          description="Drag tasks between columns or mark assigned tasks complete."
+          eyebrow={isArchivedBoard ? 'Archived Board' : 'Kanban'}
+          title={isArchivedBoard ? `${selectedProject?.title} (Read-only)` : 'Workflow board'}
+          description={
+            isArchivedBoard
+              ? 'Viewing an archived board. All tasks and details are readable; restore the board from Projects to make changes.'
+              : 'Drag tasks between columns, click a card to view or edit details, or mark assigned tasks complete.'
+          }
           actions={
-            projects.length ? (
+            selectableProjects.length ? (
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-600">
                   Project
@@ -362,13 +440,15 @@ export default function KanbanPage() {
                     onChange={(event) => {
                       const projectId = event.target.value;
                       setSelectedSprint('');
+                      setSelectedTask(null);
+                      setIsEditingTask(false);
                       setSearchParams({ projectId }, { replace: true });
                     }}
                     className="h-10 max-w-56 rounded-md border border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
                   >
-                    {projects.map((project) => (
+                    {selectableProjects.map((project) => (
                       <option key={project._id} value={project._id}>
-                        {project.title}
+                        {project.isArchived ? `${project.title} (Archived)` : project.title}
                       </option>
                     ))}
                   </select>
@@ -397,6 +477,23 @@ export default function KanbanPage() {
           }
         />
 
+        {isArchivedBoard ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <div className="flex items-center gap-2">
+              <Archive className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                This board is archived and read-only. Restore it in Projects to edit tasks, drag cards, or change assignees.
+              </span>
+            </div>
+            <Link
+              to="/projects"
+              className="inline-flex items-center rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+            >
+              Back to Projects
+            </Link>
+          </div>
+        ) : null}
+
         {pageError ? (
           <p role="alert" className="rounded-md bg-rose-50 px-4 py-3 text-sm text-rose-700">
             {pageError}
@@ -410,7 +507,7 @@ export default function KanbanPage() {
 
         {loading && token ? (
           <p role="status" className="text-sm text-neutral-500">Loading board…</p>
-        ) : !projects.length ? (
+        ) : !selectedProject ? (
           <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center">
             <h2 className="font-semibold text-neutral-900">Create a project to start a board</h2>
             <p className="mt-1 text-sm text-neutral-500">Kanban tasks are organized inside projects.</p>
@@ -425,7 +522,7 @@ export default function KanbanPage() {
           <DragDropContext onDragEnd={onDragEnd}>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {columns.map((column) => (
-                <Droppable key={column.id} droppableId={column.id}>
+                <Droppable key={column.id} droppableId={column.id} isDropDisabled={isArchivedBoard}>
                   {(provided, snapshot) => (
                     <div
                       ref={provided.innerRef}
@@ -446,7 +543,8 @@ export default function KanbanPage() {
                       <div className="space-y-2.5">
                         {column.tasks.map((task, index) => {
                           const isDone = Boolean(task.isCompleted || task.column === 'Done');
-                          const canEditTask = canManageProject || isAssignedToUser(task);
+                          const canEditTask =
+                            !isArchivedBoard && (canManageProject || isAssignedToUser(task));
                           const isToggling = togglingId === task._id;
 
                           return (
@@ -462,7 +560,7 @@ export default function KanbanPage() {
                                   {...dragProvided.draggableProps}
                                   {...dragProvided.dragHandleProps}
                                   onClick={() => openTaskDetails(task)}
-                                  className={`rounded-md border bg-white p-3.5 shadow-sm transition ${
+                                  className={`cursor-pointer rounded-md border bg-white p-3.5 shadow-sm transition ${
                                     dragSnapshot.isDragging
                                       ? 'border-neutral-900 shadow-lg'
                                       : 'border-neutral-200 hover:border-neutral-300 hover:shadow'
@@ -547,13 +645,15 @@ export default function KanbanPage() {
                         {provided.placeholder}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openTaskDialog(column.title)}
-                        className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-300 py-2 text-sm font-medium text-neutral-500 transition hover:border-neutral-400 hover:bg-white hover:text-neutral-800"
-                      >
-                        <Plus className="h-4 w-4" /> Add task
-                      </button>
+                      {!isArchivedBoard ? (
+                        <button
+                          type="button"
+                          onClick={() => openTaskDialog(column.title)}
+                          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-300 py-2 text-sm font-medium text-neutral-500 transition hover:border-neutral-400 hover:bg-white hover:text-neutral-800"
+                        >
+                          <Plus className="h-4 w-4" /> Add task
+                        </button>
+                      ) : null}
                     </div>
                   )}
                 </Droppable>
@@ -563,7 +663,7 @@ export default function KanbanPage() {
         )}
       </div>
 
-      {dialogOpen ? (
+      {dialogOpen && !isArchivedBoard ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
           onMouseDown={(event) => {
@@ -715,9 +815,16 @@ export default function KanbanPage() {
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
           >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold text-neutral-900">
-                {isEditingTask ? 'Edit Task' : 'Task Details'}
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-semibold text-neutral-900">
+                  {isEditingTask ? 'Edit Task' : 'Task Details'}
+                </h2>
+                {isArchivedBoard ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                    <Lock className="h-3 w-3" /> Read-only
+                  </span>
+                ) : null}
+              </div>
 
               <button
                 type="button"
@@ -739,7 +846,7 @@ export default function KanbanPage() {
               </p>
             ) : null}
 
-            {isEditingTask ? (
+            {isEditingTask && !isArchivedBoard ? (
               <form onSubmit={handleSaveTask} className="mt-5 space-y-4">
                 <label className="block text-sm font-medium text-neutral-700">
                   Task name
@@ -784,6 +891,55 @@ export default function KanbanPage() {
                     ))}
                   </select>
                 </label>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium text-neutral-700">
+                    Assigned team members
+                  </legend>
+                  {canManageProject ? (
+                    selectedProject?.members?.length ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {selectedProject.members.map((member) => {
+                          const memberId = String(member._id || member);
+                          return (
+                            <label
+                              key={memberId}
+                              className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2 text-sm text-neutral-700"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={taskForm.assignedTo.includes(memberId)}
+                                onChange={(event) =>
+                                  setTaskForm((current) => ({
+                                    ...current,
+                                    assignedTo: event.target.checked
+                                      ? [...new Set([...current.assignedTo, memberId])]
+                                      : current.assignedTo.filter((id) => id !== memberId),
+                                  }))
+                                }
+                                className="h-4 w-4 accent-neutral-900"
+                              />
+                              <span className="truncate">{member.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-neutral-500">
+                        No project members available to assign.
+                      </p>
+                    )
+                  ) : (
+                    <p className="rounded-md bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
+                      Assigned to:{' '}
+                      {selectedTask.assignedTo
+                        ?.map((member) => member.name)
+                        .filter(Boolean)
+                        .join(', ') || 'Unassigned'}
+                      . Only project owners, leads, or admins can change assignees.
+                    </p>
+                  )}
+                </fieldset>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="block text-sm font-medium text-neutral-700">
@@ -876,7 +1032,7 @@ export default function KanbanPage() {
                   </p>
                 </div>
 
-                {canEditSelectedTask || canManageProject ? (
+                {!isArchivedBoard && (canEditSelectedTask || canManageProject) ? (
                   <div className="flex flex-wrap justify-end gap-2 border-t border-neutral-100 pt-4">
                     {canManageProject ? (
                       <button
@@ -900,6 +1056,10 @@ export default function KanbanPage() {
                       </button>
                     ) : null}
                   </div>
+                ) : isArchivedBoard ? (
+                  <p className="border-t border-neutral-100 pt-3 text-xs text-amber-800">
+                    This task belongs to an archived board and cannot be edited until the board is restored.
+                  </p>
                 ) : null}
               </div>
             )}

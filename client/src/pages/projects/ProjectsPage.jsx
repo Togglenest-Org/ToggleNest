@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, FolderKanban, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Archive, Eye, FolderKanban, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import PageLayout from '../../components/layout/PageLayout';
 import PageHeader from '../../components/ui/PageHeader';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
+import ArchivedBoardModal from '../../components/projects/ArchivedBoardModal';
 import { useAuth } from '../../context/AuthContext';
 import projectService from '../../services/projectService';
 
@@ -22,6 +23,19 @@ const formatDate = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString();
 };
 
+const resolveProjectRole = (project, user, globalRole) => {
+  if (!project) return 'member';
+  const ownerId = project.owner?._id || project.owner;
+  return (
+    project.currentUserRole ||
+    (globalRole === 'admin'
+      ? 'admin'
+      : String(ownerId) === String(user?._id)
+        ? 'owner'
+        : 'member')
+  );
+};
+
 export default function ProjectsPage() {
   const { token, user, role: globalRole, hasRole } = useAuth();
   const [projects, setProjects] = useState([]);
@@ -33,6 +47,7 @@ export default function ProjectsPage() {
   const [notice, setNotice] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
+  const [viewingArchivedProject, setViewingArchivedProject] = useState(null);
   const [form, setForm] = useState(emptyForm);
 
   const canCreateProject = hasRole('admin', 'manager');
@@ -117,7 +132,7 @@ export default function ProjectsPage() {
         `Archive “${project.title}”? It will become read-only and hidden from active boards until restored.`,
       )
     ) {
-      return;
+      return false;
     }
 
     setArchivingId(project._id);
@@ -133,8 +148,10 @@ export default function ProjectsPage() {
           ? `Archived “${project.title}”.`
           : `Restored “${project.title}” to active projects.`,
       );
+      return true;
     } catch (requestError) {
       setError(requestError.message);
+      return false;
     } finally {
       setArchivingId('');
     }
@@ -147,11 +164,18 @@ export default function ProjectsPage() {
     try {
       await projectService.remove(project._id, token);
       setProjects((current) => current.filter((item) => item._id !== project._id));
+      if (viewingArchivedProject?._id === project._id) {
+        setViewingArchivedProject(null);
+      }
       setNotice('Project deleted.');
     } catch (requestError) {
       setError(requestError.message);
     }
   };
+
+  const viewingArchivedCanRestore = viewingArchivedProject
+    ? ['admin', 'owner'].includes(resolveProjectRole(viewingArchivedProject, user, globalRole))
+    : false;
 
   return (
     <PageLayout>
@@ -159,7 +183,7 @@ export default function ProjectsPage() {
         <PageHeader
           eyebrow="Projects"
           title="All projects"
-          description="Track active initiatives or restore archived project boards."
+          description="Track active initiatives or inspect and restore archived project boards."
           actions={
             canCreateProject ? (
               <Button onClick={openCreateDialog}>
@@ -238,14 +262,7 @@ export default function ProjectsPage() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {visibleProjects.map((project) => {
-              const ownerId = project.owner?._id || project.owner;
-              const effectiveRole =
-                project.currentUserRole ||
-                (globalRole === 'admin'
-                  ? 'admin'
-                  : String(ownerId) === String(user?._id)
-                    ? 'owner'
-                    : 'member');
+              const effectiveRole = resolveProjectRole(project, user, globalRole);
               const isArchived = Boolean(project.isArchived);
               const canEdit = !isArchived && ['admin', 'owner', 'lead'].includes(effectiveRole);
               const canOwnerAction = ['admin', 'owner'].includes(effectiveRole);
@@ -293,8 +310,18 @@ export default function ProjectsPage() {
                     ) : null}
                   </p>
 
-                  {canEdit || canOwnerAction ? (
+                  {isArchived || canEdit || canOwnerAction ? (
                     <div className="mt-5 flex flex-wrap gap-2 border-t border-neutral-100 pt-4">
+                      {isArchived ? (
+                        <button
+                          type="button"
+                          onClick={() => setViewingArchivedProject(project)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm text-white transition hover:bg-neutral-800"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View board
+                        </button>
+                      ) : null}
+
                       {canEdit ? (
                         <button
                           type="button"
@@ -403,6 +430,22 @@ export default function ProjectsPage() {
             </form>
           </div>
         </div>
+      ) : null}
+
+      {viewingArchivedProject ? (
+        <ArchivedBoardModal
+          project={viewingArchivedProject}
+          token={token}
+          canRestore={viewingArchivedCanRestore}
+          restoring={archivingId === viewingArchivedProject._id}
+          onClose={() => setViewingArchivedProject(null)}
+          onRestore={async (projectToRestore) => {
+            const restored = await handleToggleArchive(projectToRestore);
+            if (restored) {
+              setViewingArchivedProject(null);
+            }
+          }}
+        />
       ) : null}
     </PageLayout>
   );
